@@ -509,6 +509,100 @@ class JellyfinApi {
     } catch (_) {}
   }
 
+  Future<void> markPlayed(String itemId, bool played) async {
+    final url = '$_baseUrl/Users/$_userId/PlayedItems/$itemId';
+    if (played) {
+      await _dio.post<void>(url, options: Options(headers: _headers));
+    } else {
+      await _dio.delete<void>(url, options: Options(headers: _headers));
+    }
+  }
+
+  Future<List<JellyfinItem>> getSimilarItems(String itemId, {int limit = 16}) async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '$_baseUrl/Items/$itemId/Similar',
+        queryParameters: {
+          'UserId': _userId,
+          'Limit': limit,
+          'Fields': 'Overview,MediaSources,ProviderIds,Genres',
+        },
+        options: Options(headers: _headers),
+      );
+      return _parseItems(resp.data);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<List<JellyfinItem>> getItemsByPerson(String personId, {int limit = 24}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '$_baseUrl/Users/$_userId/Items',
+      queryParameters: {
+        'PersonIds': personId,
+        'Recursive': true,
+        'IncludeItemTypes': 'Movie,Series',
+        'Limit': limit,
+        'Fields': 'Overview,MediaSources,ProviderIds,Genres',
+      },
+      options: Options(headers: _headers),
+    );
+    return _parseItems(resp.data);
+  }
+
+  /// Finds the next episode after [current] in the same season (or first episode of next season).
+  Future<JellyfinItem?> getNextEpisode(JellyfinItem current) async {
+    if (!current.isEpisode || current.seriesId == null) return null;
+    try {
+      if (current.seasonId != null) {
+        final eps = await getEpisodes(
+          seriesId: current.seriesId!,
+          seasonId: current.seasonId!,
+        );
+        final idx = eps.indexWhere((e) => e.id == current.id);
+        if (idx >= 0 && idx + 1 < eps.length) {
+          return eps[idx + 1];
+        }
+      }
+      final seasons = await getSeasons(current.seriesId!);
+      final sIdx = seasons.indexWhere((s) => s.id == current.seasonId);
+      if (sIdx >= 0 && sIdx + 1 < seasons.length) {
+        final nextEps = await getEpisodes(
+          seriesId: current.seriesId!,
+          seasonId: seasons[sIdx + 1].id,
+        );
+        if (nextEps.isNotEmpty) return nextEps.first;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// Builds an HLS transcode fallback URL when Direct Play fails silently.
+  String buildHlsFallbackUrl({
+    required String itemId,
+    required String mediaSourceId,
+    required String playSessionId,
+  }) {
+    return '$_baseUrl/Videos/$itemId/master.m3u8'
+        '?MediaSourceId=${Uri.encodeComponent(mediaSourceId)}'
+        '&PlaySessionId=${Uri.encodeComponent(playSessionId)}'
+        '&DeviceId=${Uri.encodeComponent(_deviceId)}'
+        '&VideoCodec=h264&AudioCodec=aac'
+        '&MaxStreamingBitrate=20000000'
+        '&api_key=${Uri.encodeComponent(_accessToken ?? '')}';
+  }
+
+  /// Direct URL for an external subtitle track (SRT / VTT) from Jellyfin.
+  String externalSubtitleUrl({
+    required String itemId,
+    required String mediaSourceId,
+    required int streamIndex,
+    String format = 'vtt',
+  }) {
+    return '$_baseUrl/Videos/$itemId/$mediaSourceId/Subtitles/$streamIndex/0/Stream.$format'
+        '?api_key=${Uri.encodeComponent(_accessToken ?? '')}';
+  }
+
   String primaryImageUrl(String itemId, {int maxWidth = 400, String? tag}) {
     final q = <String, String>{
       'maxWidth': '$maxWidth',

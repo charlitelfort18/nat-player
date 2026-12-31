@@ -34,7 +34,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final config = ref.watch(sessionProvider).asData?.value;
     final api = ref.watch(jellyfinApiProvider);
     final librariesAsync = ref.watch(librariesProvider);
-    final isTv = DeviceLayout.isTv(context, forceTvMode: config?.forceTvMode);
     final pad = DeviceLayout.horizontalPadding(
       context,
       forceTvMode: config?.forceTvMode,
@@ -129,7 +128,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         ),
                       );
                     }
-                    final crossAxisCount = isTv ? 6 : 3;
+                    final crossAxisCount = DeviceLayout.gridColumns(
+                      context,
+                      forceTvMode: config?.forceTvMode,
+                    );
                     return GridView.builder(
                       padding: EdgeInsets.all(pad),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

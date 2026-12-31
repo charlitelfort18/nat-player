@@ -1,13 +1,19 @@
+import 'dart:io';
+
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/device_layout.dart';
 import '../../app/theme.dart';
 import '../../core/models/jellyfin_models.dart';
 import '../../core/providers/jellyfin_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/arr_api.dart';
+import '../../core/services/download_service.dart';
 import '../../widgets/focusable_card.dart';
+import '../../widgets/media_poster_card.dart';
+import '../../widgets/media_row.dart';
 import '../../widgets/quality_badges.dart';
 import '../player/player_screen.dart';
 
@@ -28,14 +34,25 @@ class MediaDetailScreen extends ConsumerStatefulWidget {
 class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
   String? _selectedSeasonId;
   bool? _favoriteOverride;
+  String? _selectedAudioLang;
+  String? _selectedSubtitleLang;
+  bool _deletingSpace = false;
 
   @override
   Widget build(BuildContext context) {
     final config = ref.watch(sessionProvider).asData?.value;
     final api = ref.watch(jellyfinApiProvider);
+    final arrApi = ref.watch(arrApiProvider);
     final detailAsync = ref.watch(itemDetailsProvider(widget.itemId));
+    final similarAsync = ref.watch(similarItemsProvider(widget.itemId));
+    final downloads = ref.watch(downloadsProvider);
+
     final isTv = DeviceLayout.isTv(context, forceTvMode: config?.forceTvMode);
     final pad = DeviceLayout.horizontalPadding(
+      context,
+      forceTvMode: config?.forceTvMode,
+    );
+    final posterW = DeviceLayout.posterWidth(
       context,
       forceTvMode: config?.forceTvMode,
     );
@@ -52,6 +69,20 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
       item.parentBackdropItemId ?? item.id,
       tag: item.backdropImageTag,
     );
+    final audioStreams = item.mediaSources.isNotEmpty
+        ? item.mediaSources.first.audioStreams
+        : const <JellyfinMediaStream>[];
+    final subStreams = item.mediaSources.isNotEmpty
+        ? item.mediaSources.first.subtitleStreams
+        : const <JellyfinMediaStream>[];
+
+    final isDownloaded = downloads.isDownloaded(item.id);
+    final dlProgress = downloads.progressFor(item.id);
+    final showOfflineDownload = !isTv && !item.isSeries && (Platform.isIOS || !isTv);
+    final showAdminDelete = (config?.adminMode ?? false) &&
+        arrApi != null &&
+        item.tmdbId != null &&
+        (item.isMovie || item.isSeries);
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -60,7 +91,10 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
         slivers: [
           SliverToBoxAdapter(
             child: SizedBox(
-              height: isTv ? 420 : 340,
+              height: DeviceLayout.heroHeight(
+                context,
+                forceTvMode: config?.forceTvMode,
+              ),
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -75,8 +109,8 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0x550A0C12),
-                          Color(0xAA0A0C12),
+                          Color(0x66111114),
+                          Color(0xAA111114),
                           NatColors.background,
                         ],
                       ),
@@ -97,7 +131,8 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                           item.name,
                           style: TextStyle(
                             fontSize: isTv ? 34 : 26,
-                            fontWeight: FontWeight.w800,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.5,
                             color: NatColors.textPrimary,
                           ),
                         ),
@@ -107,14 +142,6 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                           runSpacing: 6,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (item.displaySubtitle.isNotEmpty)
-                              Text(
-                                item.displaySubtitle,
-                                style: const TextStyle(
-                                  color: NatColors.textSecondary,
-                                  fontSize: 13,
-                                ),
-                              ),
                             if (item.communityRating != null)
                               Row(
                                 mainAxisSize: MainAxisSize.min,
@@ -128,11 +155,20 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                                   Text(
                                     item.communityRating!.toStringAsFixed(1),
                                     style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: FontWeight.w800,
+                                      color: NatColors.success,
                                       fontSize: 13,
                                     ),
                                   ),
                                 ],
+                              ),
+                            if (item.displaySubtitle.isNotEmpty)
+                              Text(
+                                item.displaySubtitle,
+                                style: const TextStyle(
+                                  color: NatColors.textSecondary,
+                                  fontSize: 13,
+                                ),
                               ),
                           ],
                         ),
@@ -144,7 +180,7 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
             ),
           ),
 
-          // Actions + Overview
+          // Primary Actions + Audio/Subtitle Pre-Selector + Overview
           SliverToBoxAdapter(
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: pad, vertical: 12),
@@ -152,22 +188,30 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Wrap(
-                    spacing: 12,
+                    spacing: 10,
                     runSpacing: 10,
                     children: [
                       if (!item.isSeries)
                         FilledButton.icon(
                           autofocus: isTv,
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => PlayerScreen(item: item),
-                            ),
-                          ),
-                          icon: const Icon(Icons.play_arrow_rounded),
+                          onPressed: () {
+                            final offline = downloads.findById(item.id);
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => PlayerScreen(
+                                  item: item,
+                                  offlineDownload: offline,
+                                  preferredAudioLang: _selectedAudioLang,
+                                  preferredSubtitleLang: _selectedSubtitleLang,
+                                ),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.play_arrow_rounded, size: 22),
                           label: Text(
                             item.resumePosition.inSeconds > 10
                                 ? 'Resume'
-                                : 'Play',
+                                : (isDownloaded ? 'Play (Downloaded)' : 'Play'),
                           ),
                         ),
                       OutlinedButton.icon(
@@ -178,17 +222,120 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                           ref.invalidate(homeFeedProvider);
                         },
                         icon: Icon(
-                          isFav
-                              ? Icons.bookmark_rounded
-                              : Icons.bookmark_border_rounded,
-                          color: isFav ? NatColors.accentGlow : null,
+                          isFav ? Icons.check_rounded : Icons.add_rounded,
                         ),
-                        label: Text(isFav ? 'In Watchlist' : 'Add to Watchlist'),
+                        label: Text(isFav ? 'In My List' : 'My List'),
                       ),
+                      if (showOfflineDownload)
+                        OutlinedButton.icon(
+                          onPressed: dlProgress != null
+                              ? null
+                              : () async {
+                                  if (isDownloaded) {
+                                    await ref
+                                        .read(downloadsProvider.notifier)
+                                        .deleteDownload(item.id);
+                                  } else {
+                                    try {
+                                      await ref
+                                          .read(downloadsProvider.notifier)
+                                          .downloadItem(item);
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'Downloaded "${item.name}" for offline viewing!',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text('Download failed: $e'),
+                                          ),
+                                        );
+                                      }
+                                    }
+                                  }
+                                },
+                          icon: Icon(
+                            isDownloaded
+                                ? Icons.download_done_rounded
+                                : Icons.download_rounded,
+                            color: isDownloaded ? NatColors.success : null,
+                          ),
+                          label: Text(
+                            dlProgress != null
+                                ? '${(dlProgress * 100).round()}%'
+                                : (isDownloaded ? 'Downloaded' : 'Download'),
+                          ),
+                        ),
+                      if (showAdminDelete)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: NatColors.danger,
+                            side: const BorderSide(color: NatColors.danger),
+                          ),
+                          onPressed: _deletingSpace
+                              ? null
+                              : () => _confirmDeleteSpace(
+                                    context,
+                                    arrApi,
+                                    item,
+                                  ),
+                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                          label: Text(
+                            _deletingSpace ? 'Removing...' : 'Free Up Space',
+                          ),
+                        ),
                     ],
                   ),
-                  if (item.genres.isNotEmpty) ...[
+
+                  // Pre-Play Audio & Subtitle Track Selector (e.g., Korean audio + English subs)
+                  if (!item.isSeries &&
+                      (audioStreams.isNotEmpty || subStreams.isNotEmpty)) ...[
                     const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        if (audioStreams.isNotEmpty)
+                          _TrackChip(
+                            icon: Icons.audiotrack_rounded,
+                            label:
+                                'Audio: ${_selectedAudioLang?.toUpperCase() ?? audioStreams.first.label}',
+                            onTap: () => _pickPrePlayTrack(
+                              context,
+                              title: 'Select Audio Track',
+                              streams: audioStreams,
+                              onSelected: (lang) =>
+                                  setState(() => _selectedAudioLang = lang),
+                            ),
+                          ),
+                        if (subStreams.isNotEmpty)
+                          _TrackChip(
+                            icon: Icons.subtitles_outlined,
+                            label:
+                                'Subtitles: ${_selectedSubtitleLang == 'off' ? 'Off' : (_selectedSubtitleLang?.toUpperCase() ?? 'Auto')}',
+                            onTap: () => _pickPrePlayTrack(
+                              context,
+                              title: 'Select Subtitles',
+                              streams: subStreams,
+                              includeOff: true,
+                              onSelected: (lang) =>
+                                  setState(() => _selectedSubtitleLang = lang),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+
+                  if (item.genres.isNotEmpty) ...[
+                    const SizedBox(height: 14),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -215,14 +362,15 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                           .toList(),
                     ),
                   ],
+
                   if (item.overview != null && item.overview!.isNotEmpty) ...[
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 780),
+                      constraints: const BoxConstraints(maxWidth: 820),
                       child: Text(
                         item.overview!,
                         style: const TextStyle(
-                          color: Color(0xFFD5DCEB),
+                          color: Color(0xFFD9DCE5),
                           fontSize: 14,
                           height: 1.5,
                         ),
@@ -240,11 +388,412 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
               seriesId: item.id,
               selectedSeasonId: _selectedSeasonId,
               horizontalPadding: pad,
+              showDownload: !isTv,
               onSelectSeason: (id) => setState(() => _selectedSeasonId = id),
             ),
 
-          const SliverToBoxAdapter(child: SizedBox(height: 48)),
+          // Cast & Crew Row (with tappable actor/director filmography)
+          if (item.people.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.symmetric(horizontal: pad),
+                      child: const Text(
+                        'Cast & Crew',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 136,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: pad),
+                        itemCount: item.people.take(20).length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 14),
+                        itemBuilder: (context, index) {
+                          final person = item.people[index];
+                          return GestureDetector(
+                            onTap: () =>
+                                _showPersonFilmography(context, ref, person),
+                            child: SizedBox(
+                              width: 84,
+                              child: Column(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 36,
+                                    backgroundColor: NatColors.surfaceElevated,
+                                    backgroundImage:
+                                        person.primaryImageTag != null
+                                            ? CachedNetworkImageProvider(
+                                                api.primaryImageUrl(
+                                                  person.id,
+                                                  maxWidth: 200,
+                                                  tag: person.primaryImageTag,
+                                                ),
+                                              )
+                                            : null,
+                                    child: person.primaryImageTag == null
+                                        ? Text(
+                                            person.name[0].toUpperCase(),
+                                            style: const TextStyle(
+                                              fontSize: 22,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          )
+                                        : null,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    person.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (person.role != null &&
+                                      person.role!.isNotEmpty)
+                                    Text(
+                                      person.role!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: NatColors.textSecondary,
+                                      ),
+                                    )
+                                  else
+                                    Text(
+                                      person.type,
+                                      maxLines: 1,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: NatColors.textSecondary,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+          // More Like This
+          similarAsync.when(
+            loading: () => const SliverToBoxAdapter(child: SizedBox.shrink()),
+            error: (_, _) => const SliverToBoxAdapter(child: SizedBox.shrink()),
+            data: (similar) {
+              if (similar.isEmpty) {
+                return const SliverToBoxAdapter(child: SizedBox.shrink());
+              }
+              return SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 24),
+                  child: MediaRow(
+                    title: 'More Like This',
+                    horizontalPadding: pad,
+                    height: (posterW * 1.5) + 58,
+                    itemCount: similar.length,
+                    itemBuilder: (context, index) {
+                      final sim = similar[index];
+                      return MediaPosterCard(
+                        width: posterW,
+                        title: sim.name,
+                        subtitle: sim.displaySubtitle,
+                        imageUrl: api.primaryImageUrl(
+                          sim.id,
+                          tag: sim.primaryImageTag,
+                        ),
+                        rating: sim.communityRating,
+                        qualityBadges: sim.qualityBadges,
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => MediaDetailScreen(
+                              itemId: sim.id,
+                              initialItem: sim,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+
+          const SliverToBoxAdapter(child: SizedBox(height: 56)),
         ],
+      ),
+    );
+  }
+
+  Future<void> _pickPrePlayTrack(
+    BuildContext context, {
+    required String title,
+    required List<JellyfinMediaStream> streams,
+    required ValueChanged<String?> onSelected,
+    bool includeOff = false,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: NatColors.surface,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            if (includeOff)
+              ListTile(
+                leading: const Icon(Icons.subtitles_off_outlined),
+                title: const Text('Off'),
+                onTap: () {
+                  onSelected('off');
+                  Navigator.pop(ctx);
+                },
+              ),
+            ...streams.map(
+              (s) => ListTile(
+                leading: Icon(
+                  includeOff
+                      ? Icons.subtitles_outlined
+                      : Icons.audiotrack_rounded,
+                ),
+                title: Text(s.label),
+                subtitle: s.language != null ? Text(s.language!.toUpperCase()) : null,
+                onTap: () {
+                  onSelected(s.language ?? s.title ?? s.label);
+                  Navigator.pop(ctx);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showPersonFilmography(
+    BuildContext context,
+    WidgetRef ref,
+    JellyfinPerson person,
+  ) async {
+    final api = ref.read(jellyfinApiProvider);
+    if (api == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: NatColors.surface,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        maxChildSize: 0.85,
+        builder: (_, controller) => Consumer(
+          builder: (context, ref, _) {
+            final itemsAsync = ref.watch(personItemsProvider(person.id));
+            return Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text(
+                    '${person.name} — In Your Library',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: itemsAsync.when(
+                    loading: () =>
+                        const Center(child: CircularProgressIndicator()),
+                    error: (e, _) => Center(child: Text('Error: $e')),
+                    data: (items) {
+                      if (items.isEmpty) {
+                        return const Center(
+                          child: Text(
+                            'No other titles in your library yet.',
+                            style: TextStyle(color: NatColors.textSecondary),
+                          ),
+                        );
+                      }
+                      return ListView.separated(
+                        controller: controller,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: items.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final it = items[index];
+                          return ListTile(
+                            leading: ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: CachedNetworkImage(
+                                imageUrl: api.primaryImageUrl(
+                                  it.id,
+                                  maxWidth: 160,
+                                  tag: it.primaryImageTag,
+                                ),
+                                width: 42,
+                                height: 62,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            title: Text(it.name),
+                            subtitle: Text(it.displaySubtitle),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => MediaDetailScreen(
+                                    itemId: it.id,
+                                    initialItem: it,
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteSpace(
+    BuildContext context,
+    ArrApi arrApi,
+    JellyfinItem item,
+  ) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: NatColors.surface,
+        title: const Text('Free Up Server Space?'),
+        content: Text(
+          'This will delete "${item.name}" from your server and unmonitor it in ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: NatColors.danger,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete Files'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || item.tmdbId == null) return;
+    setState(() => _deletingSpace = true);
+    try {
+      final ok = item.isSeries
+          ? await arrApi.deleteAndUnmonitorSeriesByTmdb(item.tmdbId!)
+          : await arrApi.deleteAndUnmonitorMovieByTmdb(item.tmdbId!);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              ok
+                  ? 'Removed "${item.name}" and freed up space!'
+                  : 'Could not find "${item.name}" in ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+            ),
+          ),
+        );
+        if (ok) {
+          ref.invalidate(homeFeedProvider);
+          ref.invalidate(arrDiskSpaceProvider);
+          Navigator.of(context).pop();
+        }
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingSpace = false);
+    }
+  }
+}
+
+class _TrackChip extends StatelessWidget {
+  const _TrackChip({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: NatColors.surfaceElevated,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: NatColors.border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 16, color: NatColors.textSecondary),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(width: 4),
+            const Icon(
+              Icons.arrow_drop_down_rounded,
+              size: 18,
+              color: NatColors.textSecondary,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -255,18 +804,21 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
     required this.seriesId,
     required this.selectedSeasonId,
     required this.horizontalPadding,
+    required this.showDownload,
     required this.onSelectSeason,
   });
 
   final String seriesId;
   final String? selectedSeasonId;
   final double horizontalPadding;
+  final bool showDownload;
   final ValueChanged<String> onSelectSeason;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final api = ref.watch(jellyfinApiProvider);
     final seasonsAsync = ref.watch(seriesSeasonsProvider(seriesId));
+    final downloads = ref.watch(downloadsProvider);
     if (api == null) return const SliverToBoxAdapter(child: SizedBox.shrink());
 
     return seasonsAsync.when(
@@ -338,10 +890,15 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final ep = episodes[index];
+                        final isDl = downloads.isDownloaded(ep.id);
+                        final dlPct = downloads.progressFor(ep.id);
                         return FocusableCard(
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
-                              builder: (_) => PlayerScreen(item: ep),
+                              builder: (_) => PlayerScreen(
+                                item: ep,
+                                offlineDownload: downloads.findById(ep.id),
+                              ),
                             ),
                           ),
                           child: Container(
@@ -352,8 +909,8 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: SizedBox(
-                                    width: 140,
-                                    height: 80,
+                                    width: 136,
+                                    height: 78,
                                     child: Stack(
                                       fit: StackFit.expand,
                                       children: [
@@ -376,7 +933,7 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                                             child: LinearProgressIndicator(
                                               value: ep.progressFraction,
                                               minHeight: 3,
-                                              color: NatColors.accent,
+                                              color: NatColors.netflixRed,
                                               backgroundColor: Colors.black54,
                                             ),
                                           ),
@@ -414,10 +971,40 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                                     ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                if (showDownload)
+                                  IconButton(
+                                    tooltip: isDl ? 'Downloaded' : 'Download',
+                                    icon: dlPct != null
+                                        ? SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              value: dlPct,
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : Icon(
+                                            isDl
+                                                ? Icons.download_done_rounded
+                                                : Icons.download_outlined,
+                                            color: isDl
+                                                ? NatColors.success
+                                                : NatColors.textSecondary,
+                                          ),
+                                    onPressed: dlPct != null
+                                        ? null
+                                        : () {
+                                            if (!isDl) {
+                                              ref
+                                                  .read(downloadsProvider
+                                                      .notifier)
+                                                  .downloadItem(ep);
+                                            }
+                                          },
+                                  ),
                                 const Icon(
                                   Icons.play_circle_outline_rounded,
-                                  color: NatColors.accentGlow,
+                                  color: Colors.white,
                                   size: 28,
                                 ),
                               ],

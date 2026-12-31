@@ -16,6 +16,15 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
     return storage.loadConfig();
   }
 
+  List<SavedProfile> _upsertProfile(
+    List<SavedProfile> existing,
+    SavedProfile profile,
+  ) {
+    final filtered =
+        existing.where((p) => p.userId != profile.userId).toList();
+    return [...filtered, profile];
+  }
+
   Future<void> loginWithCredentials({
     required String jellyfinUrl,
     required String username,
@@ -25,6 +34,7 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
   }) async {
     final storage = ref.read(storageServiceProvider);
     final deviceId = await storage.getOrCreateDeviceId();
+    final previous = state.asData?.value;
 
     final jfApi = JellyfinApi(baseUrl: jellyfinUrl, deviceId: deviceId);
     final auth = await jfApi.authenticateByName(
@@ -32,30 +42,55 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       password: password,
     );
 
-    var seerrCookie = '';
-    if (seerrUrl.trim().isNotEmpty && seerrApiKey.trim().isEmpty) {
-      // Automatically sign into Seerr with the same Jellyfin credentials
+    final effectiveSeerrUrl =
+        seerrUrl.trim().isNotEmpty ? seerrUrl.trim() : (previous?.seerrUrl ?? '');
+    final effectiveSeerrKey = seerrApiKey.trim().isNotEmpty
+        ? seerrApiKey.trim()
+        : (previous?.seerrApiKey ?? '');
+
+    var seerrCookie = previous?.seerrCookie ?? '';
+    if (effectiveSeerrUrl.isNotEmpty && effectiveSeerrKey.isEmpty) {
       try {
         seerrCookie = await SeerrApi.authenticateWithJellyfin(
-          seerrUrl: seerrUrl.trim(),
+          seerrUrl: effectiveSeerrUrl,
           username: username,
           password: password,
         );
-      } catch (_) {
-        // Non-fatal: user can still configure Seerr API key in Settings
-      }
+      } catch (_) {}
     }
 
-    final config = ServerConfig(
+    final newProfile = SavedProfile(
+      userId: auth.userId,
+      username: auth.username,
+      accessToken: auth.accessToken,
+    );
+
+    final profiles = _upsertProfile(
+      previous?.jellyfinUrl == jellyfinUrl.trim()
+          ? (previous?.savedProfiles ?? const [])
+          : const [],
+      newProfile,
+    );
+
+    final config = (previous ??
+            ServerConfig(
+              jellyfinUrl: jellyfinUrl.trim(),
+              jellyfinAccessToken: auth.accessToken,
+              jellyfinUserId: auth.userId,
+              jellyfinUsername: auth.username,
+              deviceId: deviceId,
+            ))
+        .copyWith(
       jellyfinUrl: jellyfinUrl.trim(),
       jellyfinAccessToken: auth.accessToken,
       jellyfinUserId: auth.userId,
       jellyfinUsername: auth.username,
       jellyfinServerName: auth.serverName,
       deviceId: deviceId,
-      seerrUrl: seerrUrl.trim(),
-      seerrApiKey: seerrApiKey.trim(),
+      seerrUrl: effectiveSeerrUrl,
+      seerrApiKey: effectiveSeerrKey,
       seerrCookie: seerrCookie,
+      savedProfiles: profiles,
     );
 
     await storage.saveConfig(config);
@@ -70,9 +105,23 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
   }) async {
     final storage = ref.read(storageServiceProvider);
     final deviceId = await storage.getOrCreateDeviceId();
+    final previous = state.asData?.value;
 
     final jfApi = JellyfinApi(baseUrl: jellyfinUrl, deviceId: deviceId);
     final auth = await jfApi.authenticateWithQuickConnect(secret);
+
+    final newProfile = SavedProfile(
+      userId: auth.userId,
+      username: auth.username,
+      accessToken: auth.accessToken,
+    );
+
+    final profiles = _upsertProfile(
+      previous?.jellyfinUrl == jellyfinUrl.trim()
+          ? (previous?.savedProfiles ?? const [])
+          : const [],
+      newProfile,
+    );
 
     final config = ServerConfig(
       jellyfinUrl: jellyfinUrl.trim(),
@@ -81,12 +130,32 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       jellyfinUsername: auth.username,
       jellyfinServerName: auth.serverName,
       deviceId: deviceId,
-      seerrUrl: seerrUrl.trim(),
-      seerrApiKey: seerrApiKey.trim(),
+      seerrUrl: seerrUrl.trim().isNotEmpty
+          ? seerrUrl.trim()
+          : (previous?.seerrUrl ?? ''),
+      seerrApiKey: seerrApiKey.trim().isNotEmpty
+          ? seerrApiKey.trim()
+          : (previous?.seerrApiKey ?? ''),
+      sonarrUrl: previous?.sonarrUrl ?? '',
+      sonarrApiKey: previous?.sonarrApiKey ?? '',
+      radarrUrl: previous?.radarrUrl ?? '',
+      radarrApiKey: previous?.radarrApiKey ?? '',
+      savedProfiles: profiles,
     );
 
     await storage.saveConfig(config);
     state = AsyncData(config);
+  }
+
+  Future<void> switchProfile(SavedProfile profile) async {
+    final current = state.asData?.value;
+    if (current == null) return;
+    final updated = current.copyWith(
+      jellyfinUserId: profile.userId,
+      jellyfinUsername: profile.username,
+      jellyfinAccessToken: profile.accessToken,
+    );
+    await updateConfig(updated);
   }
 
   Future<void> updateConfig(ServerConfig updated) async {

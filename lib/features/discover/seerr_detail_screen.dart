@@ -64,7 +64,7 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Requested "${detail.item.title}"! Seerr is sending it to ${widget.mediaType == 'tv' ? 'Sonarr' : 'Radarr'} in the background.',
+              'Got it! "${detail.item.title}" is on the way—check My Requests for progress.',
             ),
           ),
         );
@@ -239,7 +239,7 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                             ),
                           ),
                           icon: const Icon(Icons.play_arrow_rounded),
-                          label: const Text('Watch in Jellyfin'),
+                          label: const Text('Watch Now'),
                         ),
                       if (detail != null &&
                           (item.status == SeerrMediaStatus.unknown ||
@@ -247,7 +247,8 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                                   item.status != SeerrMediaStatus.available)))
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
-                            backgroundColor: NatColors.seerrPurple,
+                            backgroundColor: NatColors.netflixRed,
+                            foregroundColor: Colors.white,
                           ),
                           onPressed: _requesting
                               ? null
@@ -261,22 +262,23 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                                     color: Colors.white,
                                   ),
                                 )
-                              : const Icon(Icons.download_rounded),
+                              : const Icon(Icons.add_circle_outline_rounded),
                           label: Text(
                             item.isTv
                                 ? (_selectedSeasons.isEmpty
-                                    ? 'Request All Missing Seasons'
-                                    : 'Request ${_selectedSeasons.length} Selected Season(s)')
-                                : 'Request Movie',
+                                    ? 'Get This Show'
+                                    : 'Get ${_selectedSeasons.length} Selected Season(s)')
+                                : 'Get This Movie',
                           ),
                         ),
                     ],
                   ),
-                  if (item.status != SeerrMediaStatus.available) ...[
+                  if ((config?.adminMode ?? false) &&
+                      item.status != SeerrMediaStatus.available) ...[
                     const SizedBox(height: 12),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Request in 4K (if configured in Seerr)'),
+                      title: const Text('Request in 4K (Admin)'),
                       value: _request4k,
                       onChanged: (v) => setState(() => _request4k = v),
                     ),

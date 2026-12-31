@@ -46,7 +46,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final config = ref.watch(sessionProvider).asData?.value;
     final jfApi = ref.watch(jellyfinApiProvider);
     final seerrApi = ref.watch(seerrApiProvider);
-    final isTv = DeviceLayout.isTv(context, forceTvMode: config?.forceTvMode);
+    final posterW = DeviceLayout.posterWidth(
+      context,
+      forceTvMode: config?.forceTvMode,
+    );
     final pad = DeviceLayout.horizontalPadding(
       context,
       forceTvMode: config?.forceTvMode,
@@ -66,9 +69,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               onChanged: _onChanged,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(
-                hintText: seerrApi != null
-                    ? 'Search Jellyfin library & Seerr to request...'
-                    : 'Search your Jellyfin library...',
+                hintText: 'Search movies & TV shows...',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _query.isNotEmpty
                     ? IconButton(
@@ -86,14 +87,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             child: _query.isEmpty
                 ? const Center(
                     child: Text(
-                      'Type a movie or TV show title to search.',
+                      'Type any movie or TV show title to watch or request.',
                       style: TextStyle(color: NatColors.textSecondary),
                     ),
                   )
                 : ListView(
                     padding: const EdgeInsets.only(bottom: 48),
                     children: [
-                      // Section 1: In Your Jellyfin Library
                       jfResults.when(
                         loading: () => const Padding(
                           padding: EdgeInsets.all(20),
@@ -101,7 +101,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         ),
                         error: (e, _) => Padding(
                           padding: EdgeInsets.symmetric(horizontal: pad),
-                          child: Text('Jellyfin search error: $e'),
+                          child: Text('Search error: $e'),
                         ),
                         data: (items) {
                           if (items.isEmpty) {
@@ -111,15 +111,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 vertical: 8,
                               ),
                               child: const Text(
-                                'No matches in your Jellyfin library.',
+                                'Not in your library yet—check Available to Get below.',
                                 style: TextStyle(color: NatColors.textSecondary),
                               ),
                             );
                           }
                           return MediaRow(
-                            title: 'In Your Library (${items.length})',
+                            title: 'Ready to Watch (${items.length})',
                             horizontalPadding: pad,
-                            height: isTv ? 295 : 265,
+                            height: (posterW * 1.5) + 58,
                             itemCount: items.length,
                             itemBuilder: (context, index) {
                               final item = items[index];
@@ -130,7 +130,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                   item.id,
                                   tag: item.primaryImageTag,
                                 ),
-                                width: isTv ? 158 : 138,
+                                width: posterW,
                                 rating: item.communityRating,
                                 qualityBadges: item.qualityBadges,
                                 onTap: () => Navigator.of(context).push(
@@ -147,7 +147,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         },
                       ),
 
-                      // Section 2: Seerr Discover & Request
                       if (seerrApi != null) ...[
                         const SizedBox(height: 24),
                         seerrResults.when(
@@ -157,17 +156,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                           ),
                           error: (e, _) => Padding(
                             padding: EdgeInsets.symmetric(horizontal: pad),
-                            child: Text('Seerr search error: $e'),
+                            child: Text('Could not load more results: $e'),
                           ),
                           data: (items) {
                             if (items.isEmpty) return const SizedBox.shrink();
                             return MediaRow(
-                              title: 'Discover & Request via Seerr',
+                              title: 'Available to Get',
                               horizontalPadding: pad,
-                              height: isTv ? 295 : 265,
+                              height: (posterW * 1.5) + 58,
                               itemCount: items.length,
                               itemBuilder: (context, index) {
                                 final item = items[index];
+                                final badge =
+                                    item.status == SeerrMediaStatus.unknown
+                                        ? 'Get It'
+                                        : (item.status ==
+                                                SeerrMediaStatus.available
+                                            ? 'Ready'
+                                            : item.status.label);
                                 return MediaPosterCard(
                                   title: item.title,
                                   subtitle: [
@@ -175,15 +181,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                     item.isTv ? 'TV' : 'Movie',
                                   ].join(' · '),
                                   imageUrl: item.posterUrl,
-                                  width: isTv ? 158 : 138,
+                                  width: posterW,
                                   rating: item.voteAverage,
-                                  statusBadge:
-                                      item.status == SeerrMediaStatus.unknown
-                                          ? 'Request'
-                                          : item.status.label,
+                                  statusBadge: badge,
                                   statusColor:
                                       item.status == SeerrMediaStatus.unknown
-                                          ? NatColors.seerrPurple
+                                          ? NatColors.netflixRed
                                           : seerrStatusColor(item.status),
                                   onTap: () => Navigator.of(context).push(
                                     MaterialPageRoute<void>(

@@ -7,8 +7,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/arr_api.dart';
 import '../../core/services/seerr_api.dart';
 import '../../core/services/update_service.dart';
+import '../auth/profile_picker_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -20,9 +22,14 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final _seerrUrlCtrl = TextEditingController();
   final _seerrApiKeyCtrl = TextEditingController();
+  final _sonarrUrlCtrl = TextEditingController();
+  final _sonarrApiKeyCtrl = TextEditingController();
+  final _radarrUrlCtrl = TextEditingController();
+  final _radarrApiKeyCtrl = TextEditingController();
   final _updateService = UpdateService();
 
   bool _testingSeerr = false;
+  bool _savingArr = false;
   bool _initialized = false;
 
   bool _checkingUpdate = false;
@@ -31,10 +38,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   AppUpdateInfo? _updateInfo;
   String? _updateError;
 
+  static const _languageOptions = <(String, String)>[
+    ('', 'Original / Default'),
+    ('eng', 'English'),
+    ('kor', 'Korean'),
+    ('fre', 'French'),
+    ('spa', 'Spanish'),
+    ('jpn', 'Japanese'),
+  ];
+
+  static const _subtitleOptions = <(String, String)>[
+    ('eng', 'English'),
+    ('fre', 'French'),
+    ('spa', 'Spanish'),
+    ('kor', 'Korean'),
+    ('off', 'Off'),
+  ];
+
   @override
   void dispose() {
     _seerrUrlCtrl.dispose();
     _seerrApiKeyCtrl.dispose();
+    _sonarrUrlCtrl.dispose();
+    _sonarrApiKeyCtrl.dispose();
+    _radarrUrlCtrl.dispose();
+    _radarrApiKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -43,12 +71,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     if (config == null) return;
 
     setState(() => _testingSeerr = true);
-    final url = _seerrUrlCtrl.text.trim();
-    final key = _seerrApiKeyCtrl.text.trim();
-
     final updated = config.copyWith(
-      seerrUrl: url,
-      seerrApiKey: key,
+      seerrUrl: _seerrUrlCtrl.text.trim(),
+      seerrApiKey: _seerrApiKeyCtrl.text.trim(),
     );
     await ref.read(sessionProvider.notifier).updateConfig(updated);
     ref.invalidate(seerrDiscoverProvider);
@@ -65,12 +90,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SnackBar(
           content: Text(
             !updated.isSeerrConfigured
-                ? 'Seerr cleared.'
+                ? 'Request server cleared.'
                 : (ok
                     ? 'Connected to Seerr successfully!'
-                    : 'Saved Seerr settings, but connection test failed. Check URL/API key.'),
+                    : 'Saved settings, but connection test failed. Check URL/API key.'),
           ),
         ),
+      );
+    }
+  }
+
+  Future<void> _saveArrSettings() async {
+    final config = ref.read(sessionProvider).asData?.value;
+    if (config == null) return;
+
+    setState(() => _savingArr = true);
+    final updated = config.copyWith(
+      sonarrUrl: _sonarrUrlCtrl.text.trim(),
+      sonarrApiKey: _sonarrApiKeyCtrl.text.trim(),
+      radarrUrl: _radarrUrlCtrl.text.trim(),
+      radarrApiKey: _radarrApiKeyCtrl.text.trim(),
+    );
+    await ref.read(sessionProvider.notifier).updateConfig(updated);
+    ref.invalidate(arrQueueProvider);
+    ref.invalidate(arrDiskSpaceProvider);
+
+    if (mounted) {
+      setState(() => _savingArr = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Saved Sonarr & Radarr settings!')),
       );
     }
   }
@@ -92,8 +140,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (mounted) {
         setState(() {
           _checkingUpdate = false;
-          _updateError =
-              'Could not check GitHub Releases. Ensure the repo is public and has a published release.\n$e';
+          _updateError = 'Could not check for updates: $e';
         });
       }
     }
@@ -132,173 +179,368 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       _initialized = true;
       _seerrUrlCtrl.text = config.seerrUrl;
       _seerrApiKeyCtrl.text = config.seerrApiKey;
+      _sonarrUrlCtrl.text = config.sonarrUrl;
+      _sonarrApiKeyCtrl.text = config.sonarrApiKey;
+      _radarrUrlCtrl.text = config.radarrUrl;
+      _radarrApiKeyCtrl.text = config.radarrApiKey;
     }
+
+    final diskAsync = config.adminMode && config.hasArrConfigured
+        ? ref.watch(arrDiskSpaceProvider)
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Settings')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
+          // Active Profile + Switch Profile
           Card(
             child: ListTile(
-              leading: const CircleAvatar(
-                backgroundColor: NatColors.accent,
-                child: Icon(Icons.person_rounded, color: Colors.white),
+              leading: CircleAvatar(
+                backgroundColor: NatColors.netflixRed,
+                child: Text(
+                  config.jellyfinUsername.isEmpty
+                      ? 'U'
+                      : config.jellyfinUsername[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
               title: Text(
                 config.jellyfinUsername,
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
-              subtitle: Text(
-                '${config.jellyfinServerName} · ${config.normalizedJellyfinUrl}',
+              subtitle: Text(config.jellyfinServerName),
+              trailing: TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const ProfilePickerScreen(),
+                  ),
+                ),
+                child: const Text('Switch Profile'),
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
-          // Seerr Integration Card
+          // Preferred Audio & Subtitle Languages (family-friendly!)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        color: NatColors.seerrPurple,
-                      ),
-                      const SizedBox(width: 10),
-                      const Text(
-                        'Seerr Integration',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const Spacer(),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (config.isSeerrConfigured
-                                  ? NatColors.success
-                                  : NatColors.textSecondary)
-                              .withValues(alpha: 0.18),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          config.isSeerrConfigured
-                              ? 'Connected'
-                              : 'Not Configured',
-                          style: TextStyle(
-                            color: config.isSeerrConfigured
-                                ? NatColors.success
-                                : NatColors.textSecondary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'Audio & Subtitles',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Automatically pick your preferred languages when playing movies & shows.',
+                    style: TextStyle(
+                      color: NatColors.textSecondary,
+                      fontSize: 12,
+                    ),
                   ),
                   const SizedBox(height: 14),
-                  TextField(
-                    controller: _seerrUrlCtrl,
+                  DropdownButtonFormField<String>(
+                    initialValue: _languageOptions
+                            .any((e) => e.$1 == config.preferredAudioLang)
+                        ? config.preferredAudioLang
+                        : '',
                     decoration: const InputDecoration(
-                      labelText: 'Seerr / Jellyseerr URL',
-                      hintText: 'https://seerr.yourdomain.com',
+                      labelText: 'Preferred Audio Language',
                     ),
+                    items: _languageOptions
+                        .map(
+                          (e) => DropdownMenuItem(
+                            value: e.$1,
+                            child: Text(e.$2),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val == null) return;
+                      ref.read(sessionProvider.notifier).updateConfig(
+                            config.copyWith(preferredAudioLang: val),
+                          );
+                    },
                   ),
                   const SizedBox(height: 12),
-                  TextField(
-                    controller: _seerrApiKeyCtrl,
+                  DropdownButtonFormField<String>(
+                    initialValue: _subtitleOptions
+                            .any((e) => e.$1 == config.preferredSubtitleLang)
+                        ? config.preferredSubtitleLang
+                        : 'eng',
                     decoration: const InputDecoration(
-                      labelText: 'Seerr API Key',
-                      hintText: 'Found in Seerr Settings → General',
+                      labelText: 'Preferred Subtitle Language',
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    onPressed: _testingSeerr ? null : _saveSeerrSettings,
-                    child: _testingSeerr
-                        ? const SizedBox(
-                            height: 18,
-                            width: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Save & Test Seerr'),
+                    items: _subtitleOptions
+                        .map(
+                          (e) => DropdownMenuItem(
+                            value: e.$1,
+                            child: Text(e.$2),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val == null) return;
+                      ref.read(sessionProvider.notifier).updateConfig(
+                            config.copyWith(preferredSubtitleLang: val),
+                          );
+                    },
                   ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
 
-          // Playback & Layout Preferences
+          // Admin Mode Toggle (keeps tech controls hidden from non-tech family members)
           Card(
-            child: Column(
-              children: [
-                SwitchListTile(
-                  title: const Text('Prefer Direct Play (libmpv)'),
-                  subtitle: const Text(
-                    'Play MKV/HEVC/AC3/DTS/ASS natively without server transcoding',
-                  ),
-                  value: config.preferDirectPlay,
-                  onChanged: (val) => ref
-                      .read(sessionProvider.notifier)
-                      .updateConfig(config.copyWith(preferDirectPlay: val)),
-                ),
-                const Divider(height: 1, color: NatColors.border),
-                ListTile(
-                  title: const Text('Interface Layout'),
-                  subtitle: Text(
-                    config.forceTvMode == null
-                        ? 'Auto (Fire TV on widescreen Android, Touch on iOS)'
-                        : (config.forceTvMode!
-                            ? 'Fire TV (10-foot D-pad Rail)'
-                            : 'Mobile / Tablet (Bottom Tabs)'),
-                  ),
-                  trailing: SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'auto', label: Text('Auto')),
-                      ButtonSegment(value: 'tv', label: Text('TV')),
-                      ButtonSegment(value: 'mobile', label: Text('Touch')),
-                    ],
-                    selected: {
-                      if (config.forceTvMode == null)
-                        'auto'
-                      else if (config.forceTvMode!)
-                        'tv'
-                      else
-                        'mobile',
-                    },
-                    onSelectionChanged: (sel) {
-                      final choice = sel.first;
-                      if (choice == 'auto') {
-                        ref.read(sessionProvider.notifier).updateConfig(
-                              config.copyWith(clearForceTvMode: true),
-                            );
-                      } else {
-                        ref.read(sessionProvider.notifier).updateConfig(
-                              config.copyWith(forceTvMode: choice == 'tv'),
-                            );
-                      }
-                    },
-                  ),
-                ),
-              ],
+            child: SwitchListTile(
+              title: const Text('Admin & Server Tools'),
+              subtitle: const Text(
+                'Show 500GB storage meter, Seerr / Sonarr / Radarr setup, 4K requests, and Delete & Unmonitor.',
+              ),
+              value: config.adminMode,
+              onChanged: (v) => ref
+                  .read(sessionProvider.notifier)
+                  .updateConfig(config.copyWith(adminMode: v)),
             ),
           ),
-          const SizedBox(height: 18),
 
-          // 1-Tap App Updates Card (Fire TV in-app APK + iOS SideStore Source)
+          if (config.adminMode) ...[
+            const SizedBox(height: 16),
+
+            // 500GB Bytesized Storage Meter
+            if (diskAsync != null)
+              diskAsync.when(
+                loading: () => const SizedBox.shrink(),
+                error: (_, _) => const SizedBox.shrink(),
+                data: (disk) {
+                  if (disk == null) return const SizedBox.shrink();
+                  final isTight = disk.usedFraction > 0.85;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.storage_rounded,
+                                  color: isTight
+                                      ? NatColors.danger
+                                      : NatColors.success,
+                                ),
+                                const SizedBox(width: 10),
+                                const Text(
+                                  'Server Storage',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            LinearProgressIndicator(
+                              value: disk.usedFraction,
+                              minHeight: 8,
+                              borderRadius: BorderRadius.circular(4),
+                              color: isTight
+                                  ? NatColors.danger
+                                  : NatColors.netflixRed,
+                              backgroundColor: Colors.white12,
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              disk.summary,
+                              style: const TextStyle(
+                                color: NatColors.textSecondary,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+
+            // Seerr Integration Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Seerr (Discovery & Requests)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _seerrUrlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Seerr / Jellyseerr URL',
+                        hintText: 'https://seerr.yourdomain.com',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _seerrApiKeyCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Seerr API Key',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _testingSeerr ? null : _saveSeerrSettings,
+                      child: _testingSeerr
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Save & Test Seerr'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Sonarr & Radarr Integration Card
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Sonarr & Radarr (Live Queue & 500GB Cleanup)',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _sonarrUrlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Sonarr URL',
+                        hintText: 'https://sonarr.yourdomain.com',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _sonarrApiKeyCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Sonarr API Key',
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _radarrUrlCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Radarr URL',
+                        hintText: 'https://radarr.yourdomain.com',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _radarrApiKeyCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Radarr API Key',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: _savingArr ? null : _saveArrSettings,
+                      child: _savingArr
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Save Sonarr & Radarr'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Playback & Layout Preferences
+            Card(
+              child: Column(
+                children: [
+                  SwitchListTile(
+                    title: const Text('Prefer Direct Play (libmpv)'),
+                    subtitle: const Text(
+                      'Auto-falls back to transcoding silently if needed',
+                    ),
+                    value: config.preferDirectPlay,
+                    onChanged: (val) => ref
+                        .read(sessionProvider.notifier)
+                        .updateConfig(config.copyWith(preferDirectPlay: val)),
+                  ),
+                  const Divider(height: 1, color: NatColors.border),
+                  ListTile(
+                    title: const Text('Interface Layout'),
+                    subtitle: Text(
+                      config.forceTvMode == null
+                          ? 'Auto (iPhone, iPad, or Fire TV)'
+                          : (config.forceTvMode! ? 'Fire TV' : 'Touch'),
+                    ),
+                    trailing: SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'auto', label: Text('Auto')),
+                        ButtonSegment(value: 'tv', label: Text('TV')),
+                        ButtonSegment(value: 'mobile', label: Text('Touch')),
+                      ],
+                      selected: {
+                        if (config.forceTvMode == null)
+                          'auto'
+                        else if (config.forceTvMode!)
+                          'tv'
+                        else
+                          'mobile',
+                      },
+                      onSelectionChanged: (sel) {
+                        final choice = sel.first;
+                        if (choice == 'auto') {
+                          ref.read(sessionProvider.notifier).updateConfig(
+                                config.copyWith(clearForceTvMode: true),
+                              );
+                        } else {
+                          ref.read(sessionProvider.notifier).updateConfig(
+                                config.copyWith(forceTvMode: choice == 'tv'),
+                              );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          const SizedBox(height: 16),
+
+          // App Updates Card
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),
@@ -307,13 +549,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   const Row(
                     children: [
-                      Icon(Icons.system_update_rounded, color: NatColors.accentGlow),
+                      Icon(Icons.system_update_rounded, color: Colors.white),
                       SizedBox(width: 10),
                       Text(
                         'App Updates',
                         style: TextStyle(
                           fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
                     ],
@@ -336,7 +578,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   if (_downloadingUpdate) ...[
                     LinearProgressIndicator(
                       value: _downloadProgress > 0 ? _downloadProgress : null,
-                      color: NatColors.accent,
+                      color: NatColors.netflixRed,
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -363,10 +605,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     runSpacing: 10,
                     children: [
                       OutlinedButton.icon(
-                        onPressed:
-                            (_checkingUpdate || _downloadingUpdate)
-                                ? null
-                                : _checkForUpdates,
+                        onPressed: (_checkingUpdate || _downloadingUpdate)
+                            ? null
+                            : _checkForUpdates,
                         icon: _checkingUpdate
                             ? const SizedBox(
                                 width: 16,
@@ -395,9 +636,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             );
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text(
-                                  'Copied SideStore source URL! Paste it in SideStore → Sources → +',
-                                ),
+                                content: Text('Copied SideStore source URL!'),
                               ),
                             );
                           },
@@ -410,7 +649,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 22),
 
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(

@@ -20,6 +20,7 @@ class MediaPosterCard extends StatelessWidget {
     this.statusColor,
     required this.onTap,
     this.onLongPress,
+    this.onMenuTap,
   });
 
   final String title;
@@ -34,6 +35,7 @@ class MediaPosterCard extends StatelessWidget {
   final Color? statusColor;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onMenuTap;
 
   @override
   Widget build(BuildContext context) {
@@ -45,8 +47,9 @@ class MediaPosterCard extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           FocusableCard(
+            borderRadius: 8,
             onTap: onTap,
-            onLongPress: onLongPress,
+            onLongPress: onLongPress ?? onMenuTap,
             child: SizedBox(
               width: width,
               height: imageHeight,
@@ -71,7 +74,6 @@ class MediaPosterCard extends StatelessWidget {
                   else
                     _placeholderPoster(title),
 
-                  // Top-left quality badges
                   if (qualityBadges.isNotEmpty)
                     Positioned(
                       top: 6,
@@ -79,7 +81,6 @@ class MediaPosterCard extends StatelessWidget {
                       child: QualityBadges(badges: qualityBadges, compact: true),
                     ),
 
-                  // Top-right rating or Seerr status pill
                   if (statusBadge != null)
                     Positioned(
                       top: 6,
@@ -90,9 +91,9 @@ class MediaPosterCard extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: (statusColor ?? NatColors.seerrPurple)
-                              .withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(5),
+                          color: (statusColor ?? NatColors.netflixRed)
+                              .withValues(alpha: 0.92),
+                          borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
                           statusBadge!,
@@ -115,7 +116,7 @@ class MediaPosterCard extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(5),
+                          borderRadius: BorderRadius.circular(4),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -139,19 +140,19 @@ class MediaPosterCard extends StatelessWidget {
                       ),
                     ),
 
-                  // Bottom playback progress bar
+                  // Netflix-style red progress bar
                   if (progress != null && progress! > 0.01)
                     Positioned(
                       left: 0,
                       right: 0,
                       bottom: 0,
                       child: Container(
-                        height: 4,
-                        color: Colors.black.withValues(alpha: 0.6),
+                        height: 3.5,
+                        color: Colors.white.withValues(alpha: 0.25),
                         alignment: Alignment.centerLeft,
                         child: FractionallySizedBox(
                           widthFactor: progress!.clamp(0.0, 1.0),
-                          child: Container(color: NatColors.accent),
+                          child: Container(color: NatColors.netflixRed),
                         ),
                       ),
                     ),
@@ -159,29 +160,54 @@ class MediaPosterCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              color: NatColors.textPrimary,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (subtitle != null && subtitle!.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(
-              subtitle!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: NatColors.textSecondary,
-                fontSize: 11,
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: NatColors.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 1.5),
+                      Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: NatColors.textSecondary,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              if (onMenuTap != null)
+                InkWell(
+                  onTap: onMenuTap,
+                  borderRadius: BorderRadius.circular(12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(
+                      Icons.more_vert_rounded,
+                      size: 16,
+                      color: NatColors.textSecondary,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

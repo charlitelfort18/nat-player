@@ -1,18 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
+/// Netflix-inspired deep cinema dark palette for NAT Player.
 class NatColors {
-  static const background = Color(0xFF0A0C12);
-  static const surface = Color(0xFF131722);
-  static const surfaceElevated = Color(0xFF1C2233);
-  static const border = Color(0xFF283044);
-  static const accent = Color(0xFF4F8BFF);
-  static const accentGlow = Color(0xFF7AA7FF);
-  static const seerrPurple = Color(0xFF9B6BFF);
-  static const success = Color(0xFF2DD4BF);
+  static const background = Color(0xFF111114);
+  static const surface = Color(0xFF1A1A1F);
+  static const surfaceElevated = Color(0xFF24242B);
+  static const border = Color(0xFF2E2E38);
+
+  /// Netflix-inspired cinema red for progress bars, branding, and primary highlights.
+  static const netflixRed = Color(0xFFE50914);
+  static const accent = Color(0xFFE50914);
+  static const accentGlow = Color(0xFFFFFFFF);
+
+  static const seerrPurple = Color(0xFFA855F7);
+  static const success = Color(0xFF22C55E);
   static const warning = Color(0xFFFBBF24);
-  static const danger = Color(0xFFF87171);
-  static const textPrimary = Color(0xFFF5F7FB);
-  static const textSecondary = Color(0xFF9CA6BA);
+  static const danger = Color(0xFFEF4444);
+  static const textPrimary = Color(0xFFF8F9FA);
+  static const textSecondary = Color(0xFFA3A7B5);
 }
 
 ThemeData buildNatTheme() {
@@ -20,7 +25,7 @@ ThemeData buildNatTheme() {
   return base.copyWith(
     scaffoldBackgroundColor: NatColors.background,
     colorScheme: const ColorScheme.dark(
-      primary: NatColors.accent,
+      primary: NatColors.netflixRed,
       secondary: NatColors.seerrPurple,
       surface: NatColors.surface,
       error: NatColors.danger,
@@ -36,7 +41,7 @@ ThemeData buildNatTheme() {
       titleTextStyle: TextStyle(
         color: NatColors.textPrimary,
         fontSize: 20,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w800,
         letterSpacing: -0.3,
       ),
     ),
@@ -52,56 +57,57 @@ ThemeData buildNatTheme() {
       filled: true,
       fillColor: NatColors.surfaceElevated,
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         borderSide: const BorderSide(color: NatColors.border),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         borderSide: const BorderSide(color: NatColors.border),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: const BorderSide(color: NatColors.accent, width: 2),
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Colors.white, width: 1.5),
       ),
       labelStyle: const TextStyle(color: NatColors.textSecondary),
       hintStyle: const TextStyle(color: NatColors.textSecondary),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: NatColors.accent,
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        backgroundColor: Colors.white,
+        foregroundColor: Colors.black,
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: NatColors.textPrimary,
-        side: const BorderSide(color: NatColors.border, width: 1.5),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        backgroundColor: Colors.white.withValues(alpha: 0.12),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.18), width: 1),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: NatColors.surface,
-      indicatorColor: NatColors.accent.withValues(alpha: 0.2),
+      backgroundColor: const Color(0xFF0C0C0F),
+      indicatorColor: Colors.white.withValues(alpha: 0.14),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
         return TextStyle(
           fontSize: 11,
           fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: selected ? NatColors.accentGlow : NatColors.textSecondary,
+          color: selected ? Colors.white : NatColors.textSecondary,
         );
       }),
     ),
     navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: NatColors.surface,
-      indicatorColor: NatColors.accent.withValues(alpha: 0.22),
-      selectedIconTheme: const IconThemeData(color: NatColors.accentGlow),
+      backgroundColor: const Color(0xFF0C0C0F),
+      indicatorColor: NatColors.netflixRed.withValues(alpha: 0.25),
+      selectedIconTheme: const IconThemeData(color: Colors.white),
       unselectedIconTheme: const IconThemeData(color: NatColors.textSecondary),
       selectedLabelTextStyle: const TextStyle(
-        color: NatColors.textPrimary,
+        color: Colors.white,
         fontWeight: FontWeight.w700,
       ),
       unselectedLabelTextStyle: const TextStyle(
@@ -112,7 +118,7 @@ ThemeData buildNatTheme() {
     snackBarTheme: SnackBarThemeData(
       backgroundColor: NatColors.surfaceElevated,
       contentTextStyle: const TextStyle(color: NatColors.textPrimary),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       behavior: SnackBarBehavior.floating,
     ),
   );

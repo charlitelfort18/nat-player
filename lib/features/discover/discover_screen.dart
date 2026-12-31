@@ -20,15 +20,18 @@ class DiscoverScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final config = ref.watch(sessionProvider).asData?.value;
     final seerrApi = ref.watch(seerrApiProvider);
-    final isTv = DeviceLayout.isTv(context, forceTvMode: config?.forceTvMode);
     final pad = DeviceLayout.horizontalPadding(
+      context,
+      forceTvMode: config?.forceTvMode,
+    );
+    final posterW = DeviceLayout.posterWidth(
       context,
       forceTvMode: config?.forceTvMode,
     );
 
     if (seerrApi == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Discover & Request')),
+        appBar: AppBar(title: const Text('New & Hot')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(28),
@@ -38,19 +41,19 @@ class DiscoverScreen extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(
-                    Icons.auto_awesome_rounded,
+                    Icons.local_fire_department_rounded,
                     size: 56,
-                    color: NatColors.seerrPurple,
+                    color: NatColors.netflixRed,
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Connect Seerr to Discover & Request',
+                    'Browse & Request New Titles',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Add your Seerr (Jellyseerr / Overseerr) URL in Settings to browse trending movies & shows and request them directly to Sonarr & Radarr.',
+                    'Connect your request server in Settings to browse trending movies & shows and request them with one tap.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: NatColors.textSecondary, height: 1.4),
                   ),
@@ -59,7 +62,7 @@ class DiscoverScreen extends ConsumerWidget {
                     FilledButton.icon(
                       onPressed: onOpenSettings,
                       icon: const Icon(Icons.settings_outlined),
-                      label: const Text('Configure Seerr in Settings'),
+                      label: const Text('Open Settings'),
                     ),
                 ],
               ),
@@ -73,14 +76,14 @@ class DiscoverScreen extends ConsumerWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Discover'),
+        title: const Text('New & Hot'),
         actions: [
           TextButton.icon(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const RequestsScreen()),
             ),
             icon: const Icon(Icons.inbox_rounded, size: 18),
-            label: const Text('Requests'),
+            label: const Text('My Requests'),
           ),
           const SizedBox(width: 8),
         ],
@@ -95,11 +98,11 @@ class DiscoverScreen extends ConsumerWidget {
               children: [
                 const Icon(Icons.error_outline, size: 44, color: NatColors.danger),
                 const SizedBox(height: 12),
-                Text('Could not reach Seerr:\n$err', textAlign: TextAlign.center),
+                Text('Could not load trending titles:\n$err', textAlign: TextAlign.center),
                 const SizedBox(height: 16),
                 FilledButton(
                   onPressed: () => ref.invalidate(seerrDiscoverProvider),
-                  child: const Text('Retry'),
+                  child: const Text('Try Again'),
                 ),
               ],
             ),
@@ -107,17 +110,18 @@ class DiscoverScreen extends ConsumerWidget {
         ),
         data: (data) {
           return RefreshIndicator(
+            color: NatColors.netflixRed,
             onRefresh: () async => ref.invalidate(seerrDiscoverProvider),
             child: ListView(
               padding: const EdgeInsets.only(top: 8, bottom: 48),
               children: [
-                _buildRow(context, 'Trending Now', data.trending, isTv, pad),
+                _buildRow(context, 'Trending Now', data.trending, posterW, pad),
                 const SizedBox(height: 22),
-                _buildRow(context, 'Popular Movies', data.movies, isTv, pad),
+                _buildRow(context, 'Popular Movies', data.movies, posterW, pad),
                 const SizedBox(height: 22),
-                _buildRow(context, 'Popular TV Shows', data.tv, isTv, pad),
+                _buildRow(context, 'Popular TV Shows', data.tv, posterW, pad),
                 const SizedBox(height: 22),
-                _buildRow(context, 'Upcoming Movies', data.upcoming, isTv, pad),
+                _buildRow(context, 'Coming Soon', data.upcoming, posterW, pad),
               ],
             ),
           );
@@ -130,16 +134,23 @@ class DiscoverScreen extends ConsumerWidget {
     BuildContext context,
     String title,
     List<SeerrMediaItem> items,
-    bool isTv,
+    double posterW,
     double pad,
   ) {
     return MediaRow(
       title: title,
       horizontalPadding: pad,
-      height: isTv ? 295 : 265,
+      height: (posterW * 1.5) + 58,
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
+        final friendlyStatus = item.status == SeerrMediaStatus.unknown
+            ? 'Get It'
+            : (item.status == SeerrMediaStatus.available
+                ? 'Ready'
+                : (item.status == SeerrMediaStatus.processing
+                    ? 'Getting It'
+                    : item.status.label));
         return MediaPosterCard(
           title: item.title,
           subtitle: [
@@ -147,12 +158,12 @@ class DiscoverScreen extends ConsumerWidget {
             item.isTv ? 'TV' : 'Movie',
           ].join(' · '),
           imageUrl: item.posterUrl,
-          width: isTv ? 158 : 138,
+          width: posterW,
           rating: item.voteAverage,
-          statusBadge: item.status == SeerrMediaStatus.unknown
-              ? null
-              : item.status.label,
-          statusColor: seerrStatusColor(item.status),
+          statusBadge: friendlyStatus,
+          statusColor: item.status == SeerrMediaStatus.unknown
+              ? NatColors.netflixRed
+              : seerrStatusColor(item.status),
           onTap: () => Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => SeerrDetailScreen(

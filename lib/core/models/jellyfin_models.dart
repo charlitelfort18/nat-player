@@ -142,6 +142,32 @@ class JellyfinMediaSource {
   }
 }
 
+class JellyfinPerson {
+  const JellyfinPerson({
+    required this.id,
+    required this.name,
+    this.role,
+    this.type = 'Actor',
+    this.primaryImageTag,
+  });
+
+  final String id;
+  final String name;
+  final String? role;
+  final String type; // Actor, Director, Writer, Producer
+  final String? primaryImageTag;
+
+  factory JellyfinPerson.fromJson(Map<String, dynamic> json) {
+    return JellyfinPerson(
+      id: json['Id'] as String? ?? '',
+      name: json['Name'] as String? ?? '',
+      role: json['Role'] as String?,
+      type: json['Type'] as String? ?? 'Actor',
+      primaryImageTag: json['PrimaryImageTag'] as String?,
+    );
+  }
+}
+
 class JellyfinItem {
   const JellyfinItem({
     required this.id,
@@ -170,6 +196,7 @@ class JellyfinItem {
     this.parentBackdropItemId,
     this.mediaSources = const [],
     this.providerIds = const {},
+    this.people = const [],
   });
 
   final String id;
@@ -198,6 +225,7 @@ class JellyfinItem {
   final String? parentBackdropItemId;
   final List<JellyfinMediaSource> mediaSources;
   final Map<String, String> providerIds;
+  final List<JellyfinPerson> people;
 
   bool get isMovie => type == 'Movie';
   bool get isSeries => type == 'Series';
@@ -317,6 +345,7 @@ class JellyfinItem {
     final backdropTags = json['BackdropImageTags'] as List<dynamic>? ?? const [];
     final rawSources = json['MediaSources'] as List<dynamic>? ?? const [];
     final rawProviders = json['ProviderIds'] as Map<String, dynamic>? ?? const {};
+    final rawPeople = json['People'] as List<dynamic>? ?? const [];
 
     return JellyfinItem(
       id: json['Id'] as String? ?? '',
@@ -352,6 +381,11 @@ class JellyfinItem {
           .map(JellyfinMediaSource.fromJson)
           .toList(),
       providerIds: rawProviders.map((k, v) => MapEntry(k, '$v')),
+      people: rawPeople
+          .whereType<Map<String, dynamic>>()
+          .map(JellyfinPerson.fromJson)
+          .where((p) => p.name.isNotEmpty)
+          .toList(),
     );
   }
 }

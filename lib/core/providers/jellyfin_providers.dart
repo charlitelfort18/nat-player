@@ -101,3 +101,17 @@ final jellyfinSearchProvider =
   if (api == null || query.trim().isEmpty) return const [];
   return api.search(query);
 });
+
+final similarItemsProvider =
+    FutureProvider.family<List<JellyfinItem>, String>((ref, itemId) async {
+  final api = ref.watch(jellyfinApiProvider);
+  if (api == null) return const [];
+  return api.getSimilarItems(itemId);
+});
+
+final personItemsProvider =
+    FutureProvider.family<List<JellyfinItem>, String>((ref, personId) async {
+  final api = ref.watch(jellyfinApiProvider);
+  if (api == null) return const [];
+  return api.getItemsByPerson(personId);
+});
