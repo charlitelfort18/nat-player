@@ -1,16 +1,10 @@
-name: Build NAT Player (Fire TV APK & iOS IPA)
+name: Build & Release NAT Player (Fire TV APK & iOS IPA)
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      create_release:
-        description: "Publish APK & IPA as a GitHub Release for easy download"
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -45,7 +39,7 @@ jobs:
           flutter test
 
       - name: Build Release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --build-name=1.0.0 --build-number=${{ github.run_number }}
 
       - name: Prepare APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk nat-player-firetv.apk
@@ -75,7 +69,7 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --build-name=1.0.0 --build-number=${{ github.run_number }}
 
       - name: Package unsigned IPA
         run: |
@@ -91,9 +85,8 @@ jobs:
           retention-days: 30
 
   release:
-    name: Publish GitHub Release
+    name: Publish GitHub Release & SideStore Source
     needs: [build-firetv-apk, build-ios-ipa]
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
     runs-on: ubuntu-latest
     steps:
       - name: Download Fire TV APK
@@ -108,14 +101,71 @@ jobs:
           name: nat-player-ios-ipa
           path: dist
 
+      - name: Generate SideStore / AltStore apps.json
+        env:
+          REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os
+
+          repo = os.environ["REPO"]
+          run_num = os.environ["RUN_NUMBER"]
+          ref = os.environ["REF"]
+          ref_name = os.environ["REF_NAME"]
+
+          version = "1.0.0"
+          tag = ref_name if ref.startswith("refs/tags/") else f"v{version}+{run_num}"
+          ipa_path = "dist/nat-player-ios-unsigned.ipa"
+          ipa_size = os.path.getsize(ipa_path)
+          now_iso = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          download_url = f"https://github.com/{repo}/releases/download/{tag}/nat-player-ios-unsigned.ipa"
+
+          source = {
+              "name": "NAT Player",
+              "identifier": "com.natplayer.source",
+              "subtitle": "Official NAT Player releases for SideStore & AltStore",
+              "sourceURL": f"https://github.com/{repo}/releases/latest/download/apps.json",
+              "apps": [
+                  {
+                      "name": "NAT Player",
+                      "bundleIdentifier": "com.natplayer.natPlayer",
+                      "developerName": "NAT Player",
+                      "subtitle": "Jellyfin & Seerr player for iOS",
+                      "localizedDescription": "Native Jellyfin + Seerr media player with libmpv Direct Play, Intro Skipper, and quality badges.",
+                      "tintColor": "#4F8BFF",
+                      "category": "entertainment",
+                      "versions": [
+                          {
+                              "version": version,
+                              "buildVersion": str(run_num),
+                              "date": now_iso,
+                              "localizedDescription": f"NAT Player {tag} (build {run_num})",
+                              "downloadURL": download_url,
+                              "size": ipa_size,
+                              "minOSVersion": "14.0"
+                          }
+                      ]
+                  }
+              ]
+          }
+
+          with open("dist/apps.json", "w") as f:
+              json.dump(source, f, indent=2)
+          with open("dist/release_tag.txt", "w") as f:
+              f.write(tag)
+          PY
+
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
-            TAG="build-${GITHUB_RUN_NUMBER}"
-          fi
-          gh release create "$TAG" dist/nat-player-firetv.apk dist/nat-player-ios-unsigned.ipa \
+          TAG=$(cat dist/release_tag.txt)
+          gh release create "$TAG" \
+            dist/nat-player-firetv.apk \
+            dist/nat-player-ios-unsigned.ipa \
+            dist/apps.json \
             --title "NAT Player $TAG" \
-            --notes "Automated build of NAT Player for Fire TV (Fire OS) and iOS (unsigned IPA for SideStore / AltStore)."
+            --notes "Automated release of NAT Player ($TAG) for Fire TV (APK) and iOS (unsigned IPA + SideStore apps.json)."

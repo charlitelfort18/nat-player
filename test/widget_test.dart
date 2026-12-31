@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nat_player/core/models/jellyfin_models.dart';
 import 'package:nat_player/core/models/seerr_models.dart';
 import 'package:nat_player/core/models/server_config.dart';
+import 'package:nat_player/core/services/update_service.dart';
 import 'package:nat_player/features/auth/login_screen.dart';
 
 void main() {
@@ -87,5 +88,35 @@ void main() {
     expect(find.text('NAT Player'), findsOneWidget);
     expect(find.text('Connect & Sign In'), findsOneWidget);
     expect(find.text('Sign in with Quick Connect'), findsOneWidget);
+  });
+
+  test('UpdateService compares semver and build numbers accurately', () {
+    expect(
+      UpdateService.isNewerVersion(
+        currentVersion: '1.0.0',
+        currentBuild: 2,
+        latestVersion: '1.0.0',
+        latestBuild: 3,
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        currentVersion: '1.0.0',
+        currentBuild: 3,
+        latestVersion: '1.0.0',
+        latestBuild: 3,
+      ),
+      isFalse,
+    );
+    expect(
+      UpdateService.isNewerVersion(
+        currentVersion: '1.0.0',
+        currentBuild: 10,
+        latestVersion: '1.1.0',
+        latestBuild: 1,
+      ),
+      isTrue,
+    );
   });
 }
