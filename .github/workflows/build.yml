@@ -164,6 +164,8 @@ jobs:
         run: |
           TAG=$(cat dist/release_tag.txt)
           gh release create "$TAG" \
+            -R "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
             dist/nat-player-firetv.apk \
             dist/nat-player-ios-unsigned.ipa \
             dist/apps.json \
