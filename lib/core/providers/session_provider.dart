@@ -147,13 +147,85 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
     state = AsyncData(config);
   }
 
+  List<SavedProfile> _existingProfilesWithCurrent(ServerConfig? previous) {
+    if (previous == null || !previous.isJellyfinConnected) return const [];
+    final list = List<SavedProfile>.from(previous.savedProfiles);
+    final hasCurrent = list.any((p) => p.userId == previous.jellyfinUserId);
+    if (!hasCurrent) {
+      list.insert(
+        0,
+        SavedProfile(
+          userId: previous.jellyfinUserId,
+          username: previous.jellyfinUsername,
+          accessToken: previous.jellyfinAccessToken,
+        ),
+      );
+    }
+    return list;
+  }
+
+  /// Adds a new family profile to the saved list WITHOUT overwriting or deleting existing profiles.
+  Future<SavedProfile> addProfile({
+    required String username,
+    required String password,
+    bool switchImmediately = false,
+  }) async {
+    final current = state.asData?.value;
+    if (current == null || !current.isJellyfinConnected) {
+      throw Exception('Connect to your server first.');
+    }
+    final jfApi = JellyfinApi(
+      baseUrl: current.normalizedJellyfinUrl,
+      deviceId: current.deviceId,
+    );
+    final auth = await jfApi.authenticateByName(
+      username: username,
+      password: password,
+    );
+
+    final newProfile = SavedProfile(
+      userId: auth.userId,
+      username: auth.username,
+      accessToken: auth.accessToken,
+    );
+
+    final preserved = _existingProfilesWithCurrent(current);
+    final updatedProfiles = _upsertProfile(preserved, newProfile);
+
+    final updated = switchImmediately
+        ? current.copyWith(
+            jellyfinUserId: newProfile.userId,
+            jellyfinUsername: newProfile.username,
+            jellyfinAccessToken: newProfile.accessToken,
+            savedProfiles: updatedProfiles,
+          )
+        : current.copyWith(savedProfiles: updatedProfiles);
+
+    await updateConfig(updated);
+    return newProfile;
+  }
+
+  Future<void> removeProfile(String userId) async {
+    final current = state.asData?.value;
+    if (current == null) return;
+    if (current.jellyfinUserId == userId) return; // Don't remove active profile
+    final updatedProfiles =
+        _existingProfilesWithCurrent(current).where((p) => p.userId != userId).toList();
+    await updateConfig(current.copyWith(savedProfiles: updatedProfiles));
+  }
+
   Future<void> switchProfile(SavedProfile profile) async {
     final current = state.asData?.value;
     if (current == null) return;
+    final preserved = _upsertProfile(
+      _existingProfilesWithCurrent(current),
+      profile,
+    );
     final updated = current.copyWith(
       jellyfinUserId: profile.userId,
       jellyfinUsername: profile.username,
       jellyfinAccessToken: profile.accessToken,
+      savedProfiles: preserved,
     );
     await updateConfig(updated);
   }

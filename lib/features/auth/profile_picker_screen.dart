@@ -78,16 +78,21 @@ class _ProfilePickerScreenState extends ConsumerState<ProfilePickerScreen> {
                         error = null;
                       });
                       try {
-                        await ref
-                            .read(sessionProvider.notifier)
-                            .loginWithCredentials(
-                              jellyfinUrl: config.jellyfinUrl,
+                        await ref.read(sessionProvider.notifier).addProfile(
                               username: userCtrl.text.trim(),
                               password: passCtrl.text,
+                              switchImmediately: false,
                             );
-                        ref.invalidate(homeFeedProvider);
                         if (ctx.mounted) Navigator.pop(ctx);
-                        if (mounted) Navigator.pop(context);
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Added "${userCtrl.text.trim()}"! Tap their avatar anytime to switch.',
+                              ),
+                            ),
+                          );
+                        }
                       } catch (e) {
                         setDialogState(() {
                           loading = false;
@@ -101,7 +106,7 @@ class _ProfilePickerScreenState extends ConsumerState<ProfilePickerScreen> {
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Add & Switch'),
+                  : const Text('Add Profile'),
             ),
           ],
         ),
@@ -114,18 +119,20 @@ class _ProfilePickerScreenState extends ConsumerState<ProfilePickerScreen> {
     final config = ref.watch(sessionProvider).asData?.value;
     if (config == null) return const SizedBox.shrink();
 
-    final profiles = config.savedProfiles.isNotEmpty
-        ? config.savedProfiles
-        : [
-            SavedProfile(
-              userId: config.jellyfinUserId,
-              username: config.jellyfinUsername,
-              accessToken: config.jellyfinAccessToken,
-            ),
-          ];
+    final profiles = List<SavedProfile>.from(config.savedProfiles);
+    if (!profiles.any((p) => p.userId == config.jellyfinUserId)) {
+      profiles.insert(
+        0,
+        SavedProfile(
+          userId: config.jellyfinUserId,
+          username: config.jellyfinUsername,
+          accessToken: config.jellyfinAccessToken,
+        ),
+      );
+    }
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Switch Profile')),
+      appBar: AppBar(title: const Text('Profiles')),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
@@ -142,7 +149,12 @@ class _ProfilePickerScreenState extends ConsumerState<ProfilePickerScreen> {
                     letterSpacing: -0.4,
                   ),
                 ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 8),
+                const Text(
+                  'Tap a profile to switch, or add another family member.',
+                  style: TextStyle(color: NatColors.textSecondary, fontSize: 13),
+                ),
+                const SizedBox(height: 28),
                 Wrap(
                   spacing: 22,
                   runSpacing: 22,
@@ -160,6 +172,13 @@ class _ProfilePickerScreenState extends ConsumerState<ProfilePickerScreen> {
                           ref.invalidate(homeFeedProvider);
                           if (context.mounted) Navigator.of(context).pop();
                         },
+                        onLongPress: profiles[i].userId == config.jellyfinUserId
+                            ? null
+                            : () async {
+                                await ref
+                                    .read(sessionProvider.notifier)
+                                    .removeProfile(profiles[i].userId);
+                              },
                       ),
                     _AddProfileTile(
                       onTap: () => _showAddProfileDialog(config),
@@ -181,12 +200,14 @@ class _ProfileTile extends StatelessWidget {
     required this.color,
     required this.isActive,
     required this.onTap,
+    this.onLongPress,
   });
 
   final String name;
   final Color color;
   final bool isActive;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -197,6 +218,7 @@ class _ProfileTile extends StatelessWidget {
           FocusableCard(
             borderRadius: 14,
             onTap: onTap,
+            onLongPress: onLongPress,
             child: Container(
               width: 104,
               height: 104,

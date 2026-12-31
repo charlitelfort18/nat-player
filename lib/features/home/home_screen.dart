@@ -15,6 +15,7 @@ import '../../widgets/media_row.dart';
 import '../../widgets/quality_badges.dart';
 import '../detail/media_detail_screen.dart';
 import '../discover/discover_screen.dart';
+import '../discover/requests_screen.dart';
 import '../discover/seerr_detail_screen.dart';
 import '../library/library_screen.dart';
 import '../player/player_screen.dart';
@@ -632,6 +633,18 @@ class _NetflixHeroBillboard extends StatelessWidget {
                             selected: activeFilter == 'mylist',
                             onTap: () => onFilterChanged('mylist'),
                           ),
+                          if (hasSeerr) ...[
+                            const SizedBox(width: 8),
+                            _FilterPill(
+                              label: 'Requests',
+                              selected: false,
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const RequestsScreen(),
+                                ),
+                              ),
+                            ),
+                          ],
                           if (hasSeerr && onOpenDiscover != null) ...[
                             const SizedBox(width: 8),
                             _FilterPill(

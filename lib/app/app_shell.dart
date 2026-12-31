@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/providers/session_provider.dart';
+import '../core/services/jellyfin_realtime.dart';
 import '../features/auth/profile_picker_screen.dart';
 import '../features/discover/discover_screen.dart';
 import '../features/downloads/downloads_screen.dart';
@@ -26,6 +27,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(jellyfinRealtimeProvider);
     final config = ref.watch(sessionProvider).asData?.value;
     final ff = DeviceLayout.formFactor(
       context,

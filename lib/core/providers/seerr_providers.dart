@@ -66,3 +66,22 @@ final seerrSearchProvider =
   if (api == null || query.trim().isEmpty) return const [];
   return api.search(query);
 });
+
+final seerrGenreProvider = FutureProvider.family<
+    List<SeerrMediaItem>,
+    ({String mediaType, int genreId})>((ref, args) async {
+  final api = ref.watch(seerrApiProvider);
+  if (api == null) return const [];
+  return api.getByGenre(mediaType: args.mediaType, genreId: args.genreId);
+});
+
+final seerrRecommendationsProvider = FutureProvider.family<
+    List<SeerrMediaItem>,
+    ({String mediaType, int tmdbId})>((ref, args) async {
+  final api = ref.watch(seerrApiProvider);
+  if (api == null) return const [];
+  return api.getRecommendations(
+    mediaType: args.mediaType,
+    tmdbId: args.tmdbId,
+  );
+});

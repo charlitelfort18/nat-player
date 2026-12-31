@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/device_layout.dart';
 import '../../app/theme.dart';
 import '../../core/models/jellyfin_models.dart';
+import '../../core/models/seerr_models.dart';
 import '../../core/providers/jellyfin_providers.dart';
+import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/services/arr_api.dart';
 import '../../core/services/download_service.dart';
@@ -15,6 +17,8 @@ import '../../widgets/focusable_card.dart';
 import '../../widgets/media_poster_card.dart';
 import '../../widgets/media_row.dart';
 import '../../widgets/quality_badges.dart';
+import '../discover/discover_screen.dart';
+import '../discover/seerr_detail_screen.dart';
 import '../player/player_screen.dart';
 
 class MediaDetailScreen extends ConsumerStatefulWidget {
@@ -494,49 +498,128 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
               ),
             ),
 
-          // More Like This
-          similarAsync.when(
-            loading: () => const SliverToBoxAdapter(child: SizedBox.shrink()),
-            error: (_, _) => const SliverToBoxAdapter(child: SizedBox.shrink()),
-            data: (similar) {
-              if (similar.isEmpty) {
-                return const SliverToBoxAdapter(child: SizedBox.shrink());
-              }
-              return SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 24),
-                  child: MediaRow(
-                    title: 'More Like This',
-                    horizontalPadding: pad,
-                    height: (posterW * 1.5) + 58,
-                    itemCount: similar.length,
-                    itemBuilder: (context, index) {
-                      final sim = similar[index];
-                      return MediaPosterCard(
-                        width: posterW,
-                        title: sim.name,
-                        subtitle: sim.displaySubtitle,
-                        imageUrl: api.primaryImageUrl(
-                          sim.id,
-                          tag: sim.primaryImageTag,
+          // More Like This (Powered by Seerr/TMDB recommendations when available, Jellyfin fallback)
+          if (ref.watch(seerrApiProvider) != null && item.tmdbId != null)
+            ref
+                .watch(
+                  seerrRecommendationsProvider((
+                    mediaType: item.isSeries ? 'tv' : 'movie',
+                    tmdbId: item.tmdbId!,
+                  )),
+                )
+                .when(
+                  loading: () =>
+                      const SliverToBoxAdapter(child: SizedBox.shrink()),
+                  error: (_, _) =>
+                      const SliverToBoxAdapter(child: SizedBox.shrink()),
+                  data: (recs) {
+                    if (recs.isEmpty) {
+                      return const SliverToBoxAdapter(child: SizedBox.shrink());
+                    }
+                    return SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 24),
+                        child: MediaRow(
+                          title: 'More Like This',
+                          horizontalPadding: pad,
+                          height: (posterW * 1.5) + 58,
+                          itemCount: recs.length,
+                          itemBuilder: (context, index) {
+                            final rec = recs[index];
+                            final badge =
+                                rec.status == SeerrMediaStatus.unknown
+                                    ? 'Get It'
+                                    : (rec.status == SeerrMediaStatus.available
+                                        ? 'Ready'
+                                        : rec.status.label);
+                            return MediaPosterCard(
+                              width: posterW,
+                              title: rec.title,
+                              subtitle: [
+                                if (rec.year != null) rec.year!,
+                                rec.isTv ? 'TV' : 'Movie',
+                              ].join(' · '),
+                              imageUrl: rec.posterUrl,
+                              rating: rec.voteAverage,
+                              statusBadge: badge,
+                              statusColor:
+                                  rec.status == SeerrMediaStatus.unknown
+                                      ? NatColors.netflixRed
+                                      : seerrStatusColor(rec.status),
+                              onTap: () {
+                                if (rec.status.isPlayable &&
+                                    (rec.jellyfinMediaId?.isNotEmpty ??
+                                        false)) {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => MediaDetailScreen(
+                                        itemId: rec.jellyfinMediaId!,
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => SeerrDetailScreen(
+                                        tmdbId: rec.tmdbId,
+                                        mediaType: rec.mediaType,
+                                        initialItem: rec,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                            );
+                          },
                         ),
-                        rating: sim.communityRating,
-                        qualityBadges: sim.qualityBadges,
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => MediaDetailScreen(
-                              itemId: sim.id,
-                              initialItem: sim,
+                      ),
+                    );
+                  },
+                )
+          else
+            similarAsync.when(
+              loading: () => const SliverToBoxAdapter(child: SizedBox.shrink()),
+              error: (_, _) =>
+                  const SliverToBoxAdapter(child: SizedBox.shrink()),
+              data: (similar) {
+                if (similar.isEmpty) {
+                  return const SliverToBoxAdapter(child: SizedBox.shrink());
+                }
+                return SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 24),
+                    child: MediaRow(
+                      title: 'More Like This',
+                      horizontalPadding: pad,
+                      height: (posterW * 1.5) + 58,
+                      itemCount: similar.length,
+                      itemBuilder: (context, index) {
+                        final sim = similar[index];
+                        return MediaPosterCard(
+                          width: posterW,
+                          title: sim.name,
+                          subtitle: sim.displaySubtitle,
+                          imageUrl: api.primaryImageUrl(
+                            sim.id,
+                            tag: sim.primaryImageTag,
+                          ),
+                          rating: sim.communityRating,
+                          qualityBadges: sim.qualityBadges,
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => MediaDetailScreen(
+                                itemId: sim.id,
+                                initialItem: sim,
+                              ),
                             ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
+                );
+              },
+            ),
 
           const SliverToBoxAdapter(child: SizedBox(height: 56)),
         ],
@@ -696,49 +779,143 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
     ArrApi arrApi,
     JellyfinItem item,
   ) async {
-    final confirm = await showDialog<bool>(
+    final jfApi = ref.read(jellyfinApiProvider);
+    final seasons = item.isSeries
+        ? (ref.read(seriesSeasonsProvider(item.id)).asData?.value ??
+            const <JellyfinItem>[])
+        : const <JellyfinItem>[];
+    JellyfinItem? activeSeason;
+    if (seasons.isNotEmpty) {
+      activeSeason = seasons.firstWhere(
+        (s) => s.id == _selectedSeasonId,
+        orElse: () => seasons.first,
+      );
+    }
+
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: NatColors.surface,
-        title: const Text('Free Up Server Space?'),
-        content: Text(
-          'This will delete "${item.name}" from your server and unmonitor it in ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+      backgroundColor: NatColors.surface,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  'Free Up Space — ${item.name}',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: NatColors.border),
+              if (item.isSeries && activeSeason != null)
+                ListTile(
+                  leading: const Icon(
+                    Icons.auto_delete_outlined,
+                    color: NatColors.warning,
+                  ),
+                  title: Text('Delete ${activeSeason.name} Only (Keep Monitored)'),
+                  subtitle: const Text(
+                    'Deletes this season\'s files & unmonitors it, while keeping the show monitored for future seasons.',
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'season_keep'),
+                ),
+              if (item.isSeries)
+                ListTile(
+                  leading: const Icon(
+                    Icons.cleaning_services_rounded,
+                    color: NatColors.warning,
+                  ),
+                  title: const Text(
+                    'Delete All Downloaded Episodes (Keep Monitored)',
+                  ),
+                  subtitle: const Text(
+                    'Frees up space now, but Sonarr will still auto-download upcoming new seasons.',
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'all_keep'),
+                ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_forever_rounded,
+                  color: NatColors.danger,
+                ),
+                title: Text(
+                  item.isSeries
+                      ? 'Delete Whole Show & Unmonitor'
+                      : 'Delete Movie & Unmonitor',
+                  style: const TextStyle(color: NatColors.danger),
+                ),
+                subtitle: Text(
+                  'Removes files from disk and deletes from ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+                ),
+                onTap: () => Navigator.pop(ctx, 'delete_all'),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: NatColors.danger,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete Files'),
-          ),
-        ],
       ),
     );
-    if (confirm != true || item.tmdbId == null) return;
+
+    if (choice == null) return;
     setState(() => _deletingSpace = true);
     try {
-      final ok = item.isSeries
-          ? await arrApi.deleteAndUnmonitorSeriesByTmdb(item.tmdbId!)
-          : await arrApi.deleteAndUnmonitorMovieByTmdb(item.tmdbId!);
+      var message = '';
+      var shouldPop = false;
+
+      if (choice == 'season_keep' && activeSeason != null) {
+        final seasonNum = activeSeason.indexNumber ?? 1;
+        final count = await arrApi.deleteSeasonKeepShowMonitored(
+          tmdbId: item.tmdbId,
+          title: item.name,
+          seasonNumber: seasonNum,
+        );
+        message = count >= 0
+            ? 'Deleted $count file(s) from ${activeSeason.name}. Show stays monitored for future seasons!'
+            : 'Could not find "${item.name}" in Sonarr.';
+      } else if (choice == 'all_keep') {
+        final count = await arrApi.deleteAllEpisodesKeepShowMonitored(
+          tmdbId: item.tmdbId,
+          title: item.name,
+        );
+        message = count >= 0
+            ? 'Deleted $count episode file(s). "${item.name}" stays monitored for future seasons!'
+            : 'Could not find "${item.name}" in Sonarr.';
+        shouldPop = count > 0;
+      } else if (choice == 'delete_all') {
+        final ok = item.isSeries
+            ? await arrApi.deleteAndUnmonitorSeriesByTmdb(
+                item.tmdbId ?? 0,
+                title: item.name,
+              )
+            : await arrApi.deleteAndUnmonitorMovieByTmdb(
+                item.tmdbId ?? 0,
+                title: item.name,
+              );
+        message = ok
+            ? 'Removed "${item.name}" and freed up space!'
+            : 'Could not find "${item.name}" in ${item.isSeries ? 'Sonarr' : 'Radarr'}.';
+        shouldPop = ok;
+      }
+
+      // Immediately trigger Jellyfin library scan & refresh local providers
+      await jfApi?.triggerLibraryRefresh();
+      ref.invalidate(homeFeedProvider);
+      ref.invalidate(librariesProvider);
+      ref.invalidate(seriesSeasonsProvider(item.id));
+      ref.invalidate(arrDiskSpaceProvider);
+      ref.invalidate(seerrDiscoverProvider);
+
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              ok
-                  ? 'Removed "${item.name}" and freed up space!'
-                  : 'Could not find "${item.name}" in ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
-            ),
-          ),
+          SnackBar(content: Text(message)),
         );
-        if (ok) {
-          ref.invalidate(homeFeedProvider);
-          ref.invalidate(arrDiskSpaceProvider);
+        if (shouldPop) {
           Navigator.of(context).pop();
         }
       }

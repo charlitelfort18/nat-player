@@ -30,6 +30,26 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
   final Set<int> _selectedSeasons = {};
   bool _requesting = false;
   bool _request4k = false;
+  String? _liveJellyfinId;
+  bool _checkedLiveLibrary = false;
+
+  Future<void> _checkLiveJellyfin(SeerrMediaItem item) async {
+    if (_checkedLiveLibrary) return;
+    _checkedLiveLibrary = true;
+    if (item.jellyfinMediaId != null && item.jellyfinMediaId!.isNotEmpty) {
+      return;
+    }
+    final jfApi = ref.read(jellyfinApiProvider);
+    if (jfApi == null) return;
+    final found = await jfApi.findInLibrary(
+      title: item.title,
+      tmdbId: item.tmdbId,
+      isTv: item.isTv,
+    );
+    if (found != null && mounted) {
+      setState(() => _liveJellyfinId = found.id);
+    }
+  }
 
   Future<void> _submitRequest(SeerrMediaDetail detail) async {
     final seerrApi = ref.read(seerrApiProvider);
@@ -101,8 +121,12 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    final canPlayInJellyfin =
-        item.status.isPlayable && (item.jellyfinMediaId?.isNotEmpty ?? false);
+    _checkLiveJellyfin(item);
+    final effectiveJellyfinId =
+        (item.jellyfinMediaId?.isNotEmpty ?? false)
+            ? item.jellyfinMediaId
+            : _liveJellyfinId;
+    final canPlayInJellyfin = effectiveJellyfinId != null;
 
     return Scaffold(
       extendBodyBehindAppBar: true,
@@ -234,7 +258,7 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                           onPressed: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => MediaDetailScreen(
-                                itemId: item.jellyfinMediaId!,
+                                itemId: effectiveJellyfinId,
                               ),
                             ),
                           ),

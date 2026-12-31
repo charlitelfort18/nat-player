@@ -165,15 +165,56 @@ class ArrApi {
     }
   }
 
+  Future<Map<String, dynamic>?> _findSonarrSeries({
+    int? tmdbId,
+    String? title,
+  }) async {
+    if (!hasSonarr) return null;
+    final resp = await _dio.get<List<dynamic>>(
+      '$sonarrUrl/api/v3/series',
+      options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+    );
+    final list = (resp.data ?? const []).whereType<Map<String, dynamic>>().toList();
+    if (tmdbId != null) {
+      for (final s in list) {
+        if ((s['tmdbId'] as num?)?.toInt() == tmdbId) return s;
+      }
+    }
+    if (title != null && title.trim().isNotEmpty) {
+      final lower = title.trim().toLowerCase();
+      for (final s in list) {
+        if ((s['title'] as String? ?? '').trim().toLowerCase() == lower) {
+          return s;
+        }
+      }
+    }
+    return null;
+  }
+
   /// Admin-only: deletes movie files and removes/unmonitors from Radarr to free space.
-  Future<bool> deleteAndUnmonitorMovieByTmdb(int tmdbId) async {
+  Future<bool> deleteAndUnmonitorMovieByTmdb(
+    int tmdbId, {
+    String? title,
+  }) async {
     if (!hasRadarr) return false;
     final resp = await _dio.get<List<dynamic>>(
       '$radarrUrl/api/v3/movie',
       queryParameters: {'tmdbId': tmdbId},
       options: Options(headers: {'X-Api-Key': radarrApiKey}),
     );
-    final matches = (resp.data ?? const []).whereType<Map<String, dynamic>>();
+    var matches =
+        (resp.data ?? const []).whereType<Map<String, dynamic>>().toList();
+    if (matches.isEmpty && title != null && title.trim().isNotEmpty) {
+      final allResp = await _dio.get<List<dynamic>>(
+        '$radarrUrl/api/v3/movie',
+        options: Options(headers: {'X-Api-Key': radarrApiKey}),
+      );
+      final lower = title.trim().toLowerCase();
+      matches = (allResp.data ?? const [])
+          .whereType<Map<String, dynamic>>()
+          .where((m) => (m['title'] as String? ?? '').trim().toLowerCase() == lower)
+          .toList();
+    }
     if (matches.isEmpty) return false;
     final radarrId = (matches.first['id'] as num?)?.toInt();
     if (radarrId == null) return false;
@@ -186,22 +227,120 @@ class ArrApi {
     return true;
   }
 
-  /// Admin-only: deletes series files and removes from Sonarr by title/tmdbId.
-  Future<bool> deleteAndUnmonitorSeriesByTmdb(int tmdbId) async {
-    if (!hasSonarr) return false;
-    final resp = await _dio.get<List<dynamic>>(
-      '$sonarrUrl/api/v3/series',
+  /// Admin-only: deletes a single season's episode files and unmonitors ONLY that season,
+  /// while keeping the series monitored (`monitorNewItems: "all"`) so future seasons
+  /// (e.g. Silo next year) still auto-download!
+  Future<int> deleteSeasonKeepShowMonitored({
+    int? tmdbId,
+    String? title,
+    required int seasonNumber,
+  }) async {
+    final series = await _findSonarrSeries(tmdbId: tmdbId, title: title);
+    final sonarrId = (series?['id'] as num?)?.toInt();
+    if (series == null || sonarrId == null) return -1;
+
+    final filesResp = await _dio.get<List<dynamic>>(
+      '$sonarrUrl/api/v3/episodefile',
+      queryParameters: {'seriesId': sonarrId},
       options: Options(headers: {'X-Api-Key': sonarrApiKey}),
     );
-    final list = (resp.data ?? const []).whereType<Map<String, dynamic>>();
-    Map<String, dynamic>? match;
-    for (final s in list) {
-      if ((s['tmdbId'] as num?)?.toInt() == tmdbId) {
-        match = s;
-        break;
+    final files = (filesResp.data ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .where((f) => (f['seasonNumber'] as num?)?.toInt() == seasonNumber)
+        .toList();
+
+    var deletedCount = 0;
+    for (final file in files) {
+      final fileId = (file['id'] as num?)?.toInt();
+      if (fileId != null) {
+        await _dio.delete<void>(
+          '$sonarrUrl/api/v3/episodefile/$fileId',
+          options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+        );
+        deletedCount++;
       }
     }
-    final sonarrId = (match?['id'] as num?)?.toInt();
+
+    // Unmonitor only this watched season, keep series monitored for future seasons
+    final updated = Map<String, dynamic>.from(series);
+    updated['monitored'] = true;
+    updated['monitorNewItems'] = 'all';
+    final seasons = (updated['seasons'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map((s) {
+      final copy = Map<String, dynamic>.from(s);
+      if ((copy['seasonNumber'] as num?)?.toInt() == seasonNumber) {
+        copy['monitored'] = false;
+      }
+      return copy;
+    }).toList();
+    updated['seasons'] = seasons;
+
+    await _dio.put<void>(
+      '$sonarrUrl/api/v3/series/$sonarrId',
+      data: updated,
+      options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+    );
+    return deletedCount;
+  }
+
+  /// Admin-only: deletes ALL currently downloaded episodes of a series and unmonitors
+  /// existing seasons, while keeping the series monitored for future seasons!
+  Future<int> deleteAllEpisodesKeepShowMonitored({
+    int? tmdbId,
+    String? title,
+  }) async {
+    final series = await _findSonarrSeries(tmdbId: tmdbId, title: title);
+    final sonarrId = (series?['id'] as num?)?.toInt();
+    if (series == null || sonarrId == null) return -1;
+
+    final filesResp = await _dio.get<List<dynamic>>(
+      '$sonarrUrl/api/v3/episodefile',
+      queryParameters: {'seriesId': sonarrId},
+      options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+    );
+    final files =
+        (filesResp.data ?? const []).whereType<Map<String, dynamic>>().toList();
+
+    var deletedCount = 0;
+    for (final file in files) {
+      final fileId = (file['id'] as num?)?.toInt();
+      if (fileId != null) {
+        await _dio.delete<void>(
+          '$sonarrUrl/api/v3/episodefile/$fileId',
+          options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+        );
+        deletedCount++;
+      }
+    }
+
+    final updated = Map<String, dynamic>.from(series);
+    updated['monitored'] = true;
+    updated['monitorNewItems'] = 'all';
+    final seasons = (updated['seasons'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map((s) {
+      final copy = Map<String, dynamic>.from(s);
+      copy['monitored'] = false;
+      return copy;
+    }).toList();
+    updated['seasons'] = seasons;
+
+    await _dio.put<void>(
+      '$sonarrUrl/api/v3/series/$sonarrId',
+      data: updated,
+      options: Options(headers: {'X-Api-Key': sonarrApiKey}),
+    );
+    return deletedCount;
+  }
+
+  /// Admin-only: deletes whole series files and removes from Sonarr completely.
+  Future<bool> deleteAndUnmonitorSeriesByTmdb(
+    int tmdbId, {
+    String? title,
+  }) async {
+    final series = await _findSonarrSeries(tmdbId: tmdbId, title: title);
+    final sonarrId = (series?['id'] as num?)?.toInt();
     if (sonarrId == null) return false;
 
     await _dio.delete<void>(

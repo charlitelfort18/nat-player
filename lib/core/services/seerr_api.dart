@@ -101,6 +101,40 @@ class SeerrApi {
   Future<List<SeerrMediaItem>> getUpcomingMovies({int page = 1}) =>
       _fetchPagedMedia('/api/v1/discover/movies/upcoming', {'page': page});
 
+  Future<List<SeerrMediaItem>> getByGenre({
+    required String mediaType, // 'movie' or 'tv'
+    required int genreId,
+    int page = 1,
+  }) {
+    final segment = mediaType == 'tv' ? 'tv' : 'movies';
+    return _fetchPagedMedia(
+      '/api/v1/discover/$segment/genre/$genreId',
+      {'page': page},
+    );
+  }
+
+  /// Actual TMDB/Seerr recommendations for a movie or show (includes titles not yet in Jellyfin).
+  Future<List<SeerrMediaItem>> getRecommendations({
+    required String mediaType, // 'movie' or 'tv'
+    required int tmdbId,
+    int page = 1,
+  }) async {
+    final segment = mediaType == 'tv' ? 'tv' : 'movie';
+    try {
+      final recs = await _fetchPagedMedia(
+        '/api/v1/$segment/$tmdbId/recommendations',
+        {'page': page},
+      );
+      if (recs.isNotEmpty) return recs;
+      return await _fetchPagedMedia(
+        '/api/v1/$segment/$tmdbId/similar',
+        {'page': page},
+      );
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<List<SeerrMediaItem>> search(String query, {int page = 1}) async {
     if (query.trim().isEmpty) return const [];
     return _fetchPagedMedia(

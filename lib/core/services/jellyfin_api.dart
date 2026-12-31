@@ -518,6 +518,64 @@ class JellyfinApi {
     }
   }
 
+  /// Triggers an immediate Jellyfin library scan (e.g. right after deleting files in Sonarr/Radarr).
+  Future<void> triggerLibraryRefresh() async {
+    try {
+      await _dio.post<void>(
+        '$_baseUrl/Library/Refresh',
+        options: Options(headers: _headers),
+      );
+    } catch (_) {}
+  }
+
+  /// Looks up whether a title (by TMDB ID or title fallback) is already in Jellyfin,
+  /// so NAT Player can show "Watch Now" immediately even before Seerr re-syncs.
+  Future<JellyfinItem?> findInLibrary({
+    required String title,
+    int? tmdbId,
+    bool isTv = false,
+  }) async {
+    try {
+      final results = await search(title, limit: 10);
+      final targetType = isTv ? 'Series' : 'Movie';
+      if (tmdbId != null) {
+        for (final item in results) {
+          if (item.type == targetType && item.tmdbId == tmdbId) {
+            return item;
+          }
+        }
+      }
+      final lower = title.trim().toLowerCase();
+      for (final item in results) {
+        if (item.type == targetType && item.name.trim().toLowerCase() == lower) {
+          return item;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<List<JellyfinItem>> getLibraryItemsByGenre({
+    required String genre,
+    String? includeTypes,
+    int limit = 60,
+  }) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '$_baseUrl/Users/$_userId/Items',
+      queryParameters: {
+        'Recursive': true,
+        'Genres': genre,
+        'IncludeItemTypes': includeTypes ?? 'Movie,Series',
+        'Limit': limit,
+        'SortBy': 'CommunityRating,SortName',
+        'SortOrder': 'Descending',
+        'Fields': 'Overview,MediaSources,ProviderIds,Genres',
+      },
+      options: Options(headers: _headers),
+    );
+    return _parseItems(resp.data);
+  }
+
   Future<List<JellyfinItem>> getSimilarItems(String itemId, {int limit = 16}) async {
     try {
       final resp = await _dio.get<Map<String, dynamic>>(

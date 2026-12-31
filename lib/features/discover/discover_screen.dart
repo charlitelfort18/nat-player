@@ -1,25 +1,55 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/device_layout.dart';
 import '../../app/theme.dart';
 import '../../core/models/seerr_models.dart';
 import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/arr_api.dart';
 import '../../widgets/media_poster_card.dart';
 import '../../widgets/media_row.dart';
 import 'requests_screen.dart';
 import 'seerr_detail_screen.dart';
 
-class DiscoverScreen extends ConsumerWidget {
+class _GenreDef {
+  const _GenreDef(this.label, this.movieId, this.tvId);
+  final String label;
+  final int movieId;
+  final int tvId;
+}
+
+class DiscoverScreen extends ConsumerStatefulWidget {
   const DiscoverScreen({super.key, this.onOpenSettings});
 
   final VoidCallback? onOpenSettings;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DiscoverScreen> createState() => _DiscoverScreenState();
+}
+
+class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
+  static const _genres = <_GenreDef>[
+    _GenreDef('Action', 28, 10759),
+    _GenreDef('Comedy', 35, 35),
+    _GenreDef('Drama', 18, 18),
+    _GenreDef('Sci-Fi', 878, 10765),
+    _GenreDef('Thriller', 53, 9648),
+    _GenreDef('Crime', 80, 80),
+    _GenreDef('Animation', 16, 16),
+    _GenreDef('Horror', 27, 9648),
+    _GenreDef('Romance', 10749, 10749),
+    _GenreDef('Documentary', 99, 99),
+  ];
+
+  _GenreDef? _selectedGenre;
+  String _genreMediaType = 'movie'; // 'movie' or 'tv'
+
+  @override
+  Widget build(BuildContext context) {
     final config = ref.watch(sessionProvider).asData?.value;
     final seerrApi = ref.watch(seerrApiProvider);
+    final queueCount = ref.watch(arrQueueProvider).asData?.value.length ?? 0;
     final pad = DeviceLayout.horizontalPadding(
       context,
       forceTvMode: config?.forceTvMode,
@@ -58,9 +88,9 @@ class DiscoverScreen extends ConsumerWidget {
                     style: TextStyle(color: NatColors.textSecondary, height: 1.4),
                   ),
                   const SizedBox(height: 20),
-                  if (onOpenSettings != null)
+                  if (widget.onOpenSettings != null)
                     FilledButton.icon(
-                      onPressed: onOpenSettings,
+                      onPressed: widget.onOpenSettings,
                       icon: const Icon(Icons.settings_outlined),
                       label: const Text('Open Settings'),
                     ),
@@ -83,49 +113,144 @@ class DiscoverScreen extends ConsumerWidget {
               MaterialPageRoute<void>(builder: (_) => const RequestsScreen()),
             ),
             icon: const Icon(Icons.inbox_rounded, size: 18),
-            label: const Text('My Requests'),
+            label: Text(
+              queueCount > 0 ? 'My Requests ($queueCount)' : 'My Requests',
+            ),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: discoverAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (err, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      body: Column(
+        children: [
+          // Netflix-style Genre / Category Strip
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: EdgeInsets.symmetric(horizontal: pad, vertical: 4),
               children: [
-                const Icon(Icons.error_outline, size: 44, color: NatColors.danger),
-                const SizedBox(height: 12),
-                Text('Could not load trending titles:\n$err', textAlign: TextAlign.center),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: () => ref.invalidate(seerrDiscoverProvider),
-                  child: const Text('Try Again'),
+                ChoiceChip(
+                  label: const Text('All'),
+                  selected: _selectedGenre == null,
+                  onSelected: (_) => setState(() => _selectedGenre = null),
+                ),
+                const SizedBox(width: 8),
+                ..._genres.map(
+                  (g) => Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(g.label),
+                      selected: _selectedGenre?.label == g.label,
+                      onSelected: (_) => setState(() => _selectedGenre = g),
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        data: (data) {
-          return RefreshIndicator(
-            color: NatColors.netflixRed,
-            onRefresh: () async => ref.invalidate(seerrDiscoverProvider),
-            child: ListView(
-              padding: const EdgeInsets.only(top: 8, bottom: 48),
-              children: [
-                _buildRow(context, 'Trending Now', data.trending, posterW, pad),
-                const SizedBox(height: 22),
-                _buildRow(context, 'Popular Movies', data.movies, posterW, pad),
-                const SizedBox(height: 22),
-                _buildRow(context, 'Popular TV Shows', data.tv, posterW, pad),
-                const SizedBox(height: 22),
-                _buildRow(context, 'Coming Soon', data.upcoming, posterW, pad),
-              ],
+
+          if (_selectedGenre != null) ...[
+            Padding(
+              padding: EdgeInsets.fromLTRB(pad, 6, pad, 6),
+              child: Row(
+                children: [
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'movie', label: Text('Movies')),
+                      ButtonSegment(value: 'tv', label: Text('TV Shows')),
+                    ],
+                    selected: {_genreMediaType},
+                    onSelectionChanged: (s) =>
+                        setState(() => _genreMediaType = s.first),
+                  ),
+                ],
+              ),
             ),
-          );
-        },
+            Expanded(
+              child: _GenreGrid(
+                genreId: _genreMediaType == 'tv'
+                    ? _selectedGenre!.tvId
+                    : _selectedGenre!.movieId,
+                mediaType: _genreMediaType,
+                pad: pad,
+                forceTvMode: config?.forceTvMode,
+              ),
+            ),
+          ] else
+            Expanded(
+              child: discoverAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (err, _) => Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.error_outline,
+                          size: 44,
+                          color: NatColors.danger,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Could not load trending titles:\n$err',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          onPressed: () => ref.invalidate(seerrDiscoverProvider),
+                          child: const Text('Try Again'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                data: (data) {
+                  return RefreshIndicator(
+                    color: NatColors.netflixRed,
+                    onRefresh: () async =>
+                        ref.invalidate(seerrDiscoverProvider),
+                    child: ListView(
+                      padding: const EdgeInsets.only(top: 10, bottom: 48),
+                      children: [
+                        _buildRow(
+                          context,
+                          'Trending Now',
+                          data.trending,
+                          posterW,
+                          pad,
+                        ),
+                        const SizedBox(height: 22),
+                        _buildRow(
+                          context,
+                          'Popular Movies',
+                          data.movies,
+                          posterW,
+                          pad,
+                        ),
+                        const SizedBox(height: 22),
+                        _buildRow(
+                          context,
+                          'Popular TV Shows',
+                          data.tv,
+                          posterW,
+                          pad,
+                        ),
+                        const SizedBox(height: 22),
+                        _buildRow(
+                          context,
+                          'Coming Soon',
+                          data.upcoming,
+                          posterW,
+                          pad,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -144,39 +269,96 @@ class DiscoverScreen extends ConsumerWidget {
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
-        final friendlyStatus = item.status == SeerrMediaStatus.unknown
-            ? 'Get It'
-            : (item.status == SeerrMediaStatus.available
-                ? 'Ready'
-                : (item.status == SeerrMediaStatus.processing
-                    ? 'Getting It'
-                    : item.status.label));
-        return MediaPosterCard(
-          title: item.title,
-          subtitle: [
-            if (item.year != null) item.year!,
-            item.isTv ? 'TV' : 'Movie',
-          ].join(' · '),
-          imageUrl: item.posterUrl,
-          width: posterW,
-          rating: item.voteAverage,
-          statusBadge: friendlyStatus,
-          statusColor: item.status == SeerrMediaStatus.unknown
-              ? NatColors.netflixRed
-              : seerrStatusColor(item.status),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SeerrDetailScreen(
-                tmdbId: item.tmdbId,
-                mediaType: item.mediaType,
-                initialItem: item,
-              ),
+        return _buildSeerrCard(context, item, posterW);
+      },
+    );
+  }
+}
+
+class _GenreGrid extends ConsumerWidget {
+  const _GenreGrid({
+    required this.genreId,
+    required this.mediaType,
+    required this.pad,
+    this.forceTvMode,
+  });
+
+  final int genreId;
+  final String mediaType;
+  final double pad;
+  final bool? forceTvMode;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final itemsAsync = ref.watch(
+      seerrGenreProvider((mediaType: mediaType, genreId: genreId)),
+    );
+    final cols = DeviceLayout.gridColumns(context, forceTvMode: forceTvMode);
+
+    return itemsAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => Center(child: Text('Error loading genre: $e')),
+      data: (items) {
+        if (items.isEmpty) {
+          return const Center(
+            child: Text(
+              'No titles found for this genre.',
+              style: TextStyle(color: NatColors.textSecondary),
             ),
+          );
+        }
+        return GridView.builder(
+          padding: EdgeInsets.all(pad),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            childAspectRatio: 0.54,
+            crossAxisSpacing: 14,
+            mainAxisSpacing: 16,
           ),
+          itemCount: items.length,
+          itemBuilder: (context, index) {
+            final item = items[index];
+            return LayoutBuilder(
+              builder: (ctx, c) => _buildSeerrCard(ctx, item, c.maxWidth),
+            );
+          },
         );
       },
     );
   }
+}
+
+Widget _buildSeerrCard(BuildContext context, SeerrMediaItem item, double width) {
+  final friendlyStatus = item.status == SeerrMediaStatus.unknown
+      ? 'Get It'
+      : (item.status == SeerrMediaStatus.available
+          ? 'Ready'
+          : (item.status == SeerrMediaStatus.processing
+              ? 'Getting It'
+              : item.status.label));
+  return MediaPosterCard(
+    title: item.title,
+    subtitle: [
+      if (item.year != null) item.year!,
+      item.isTv ? 'TV' : 'Movie',
+    ].join(' · '),
+    imageUrl: item.posterUrl,
+    width: width,
+    rating: item.voteAverage,
+    statusBadge: friendlyStatus,
+    statusColor: item.status == SeerrMediaStatus.unknown
+        ? NatColors.netflixRed
+        : seerrStatusColor(item.status),
+    onTap: () => Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SeerrDetailScreen(
+          tmdbId: item.tmdbId,
+          mediaType: item.mediaType,
+          initialItem: item,
+        ),
+      ),
+    ),
+  );
 }
 
 Color seerrStatusColor(SeerrMediaStatus status) {
@@ -184,7 +366,7 @@ Color seerrStatusColor(SeerrMediaStatus status) {
     case SeerrMediaStatus.available:
       return NatColors.success;
     case SeerrMediaStatus.partiallyAvailable:
-      return NatColors.accent;
+      return const Color(0xFF38BDF8);
     case SeerrMediaStatus.processing:
       return NatColors.seerrPurple;
     case SeerrMediaStatus.pending:
