@@ -38,11 +38,28 @@ class MediaDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
+  final _scrollCtrl = ScrollController();
   String? _selectedSeasonId;
   bool? _favoriteOverride;
   String? _selectedAudioLang;
   String? _selectedSubtitleLang;
   bool _deletingSpace = false;
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
+      _scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +84,37 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
 
     final item = detailAsync.asData?.value ?? widget.initialItem;
     if (item == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const Scaffold(
+        backgroundColor: NatColors.background,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // Resolve default Play/Resume episode for Series so Show Details always has a primary Play CTA
+    JellyfinItem? seriesPlayTarget;
+    if (item.isSeries) {
+      final seasons = ref.watch(seriesSeasonsProvider(item.id)).asData?.value;
+      if (seasons != null && seasons.isNotEmpty) {
+        final activeSeasonId = _selectedSeasonId ?? seasons.first.id;
+        final eps = ref
+            .watch(
+              seasonEpisodesProvider((
+                seriesId: item.id,
+                seasonId: activeSeasonId,
+              )),
+            )
+            .asData
+            ?.value;
+        if (eps != null && eps.isNotEmpty) {
+          seriesPlayTarget = eps.firstWhere(
+            (e) => e.resumePosition.inSeconds > 10,
+            orElse: () => eps.firstWhere(
+              (e) => !e.isPlayed,
+              orElse: () => eps.first,
+            ),
+          );
+        }
+      }
     }
 
     final isFav = _favoriteOverride ?? item.isFavorite;
@@ -90,10 +137,23 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
         item.tmdbId != null &&
         (item.isMovie || item.isSeries);
 
+    final playTarget = item.isSeries ? seriesPlayTarget : item;
+    final isResume = (playTarget?.resumePosition.inSeconds ?? 0) > 10;
+    final playLabel = item.isSeries
+        ? (playTarget != null
+            ? '${isResume ? 'Resume' : 'Play'} ${playTarget.episodeCode ?? ''}'.trim()
+            : 'Play')
+        : (isResume
+            ? 'Resume'
+            : (isDownloaded ? 'Play (Downloaded)' : 'Play'));
+
     return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: AppBar(backgroundColor: Colors.transparent),
+      backgroundColor: NatColors.background,
+      extendBodyBehindAppBar: !isTv,
+      // On Fire TV, physical remote Back handles navigation — omit focusable back arrow.
+      appBar: isTv ? null : AppBar(backgroundColor: Colors.transparent),
       body: CustomScrollView(
+        controller: _scrollCtrl,
         slivers: [
           SliverToBoxAdapter(
             child: SizedBox(
@@ -107,7 +167,11 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                   CachedNetworkImage(
                     imageUrl: backdropUrl,
                     fit: BoxFit.cover,
-                    errorWidget: (_, _, _) => Container(color: NatColors.surface),
+                    fadeInDuration: const Duration(milliseconds: 280),
+                    placeholder: (_, _) =>
+                        Container(color: NatColors.background),
+                    errorWidget: (_, _, _) =>
+                        Container(color: NatColors.background),
                   ),
                   const DecoratedBox(
                     decoration: BoxDecoration(
@@ -115,8 +179,8 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0x66111114),
-                          Color(0xAA111114),
+                          Color(0x66141414),
+                          Color(0xAA141414),
                           NatColors.background,
                         ],
                       ),
@@ -193,45 +257,49 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      if (!item.isSeries)
+                  Focus(
+                    skipTraversal: true,
+                    onFocusChange: (hasFocus) {
+                      if (hasFocus) _scrollToTop();
+                    },
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      children: [
                         FilledButton.icon(
                           autofocus: isTv,
-                          onPressed: () {
-                            final offline = downloads.findById(item.id);
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => PlayerScreen(
-                                  item: item,
-                                  offlineDownload: offline,
-                                  preferredAudioLang: _selectedAudioLang,
-                                  preferredSubtitleLang: _selectedSubtitleLang,
-                                ),
-                              ),
-                            );
-                          },
+                          onPressed: playTarget == null
+                              ? null
+                              : () {
+                                  final offline =
+                                      downloads.findById(playTarget.id);
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PlayerScreen(
+                                        item: playTarget,
+                                        offlineDownload: offline,
+                                        preferredAudioLang: _selectedAudioLang,
+                                        preferredSubtitleLang:
+                                            _selectedSubtitleLang,
+                                      ),
+                                    ),
+                                  );
+                                },
                           icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                          label: Text(
-                            item.resumePosition.inSeconds > 10
-                                ? 'Resume'
-                                : (isDownloaded ? 'Play (Downloaded)' : 'Play'),
+                          label: Text(playLabel),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final next = !isFav;
+                            setState(() => _favoriteOverride = next);
+                            await api.setFavorite(item.id, next);
+                            ref.invalidate(homeFeedProvider);
+                          },
+                          icon: Icon(
+                            isFav ? Icons.check_rounded : Icons.add_rounded,
                           ),
+                          label: Text(isFav ? 'In My List' : 'My List'),
                         ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final next = !isFav;
-                          setState(() => _favoriteOverride = next);
-                          await api.setFavorite(item.id, next);
-                          ref.invalidate(homeFeedProvider);
-                        },
-                        icon: Icon(
-                          isFav ? Icons.check_rounded : Icons.add_rounded,
-                        ),
-                        label: Text(isFav ? 'In My List' : 'My List'),
-                      ),
                       if (showOfflineDownload)
                         OutlinedButton.icon(
                           onPressed: dlProgress != null
@@ -298,7 +366,8 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                             _deletingSpace ? 'Removing...' : 'Free Up Space',
                           ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
 
                   // Pre-Play Audio & Subtitle Track Selector (e.g., Korean audio + English subs)
@@ -1056,30 +1125,25 @@ class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  height: 44,
+                  height: 48,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
                     itemCount: seasons.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
                     itemBuilder: (context, index) {
                       final season = seasons[index];
-                      return Focus(
-                        skipTraversal: true,
-                        onKeyEvent: (node, event) {
-                          if (event is KeyDownEvent &&
-                              event.logicalKey == LogicalKeyboardKey.arrowDown) {
-                            if (_firstEpisodeFocus.canRequestFocus) {
-                              _firstEpisodeFocus.requestFocus();
-                              return KeyEventResult.handled;
-                            }
+                      return _SeasonPill(
+                        label: season.name,
+                        selected: season.id == activeSeasonId,
+                        onSelect: () => widget.onSelectSeason(season.id),
+                        onDown: () {
+                          if (_firstEpisodeFocus.canRequestFocus) {
+                            _firstEpisodeFocus.requestFocus();
+                            return true;
                           }
-                          return KeyEventResult.ignored;
+                          return false;
                         },
-                        child: ChoiceChip(
-                          label: Text(season.name),
-                          selected: season.id == activeSeasonId,
-                          onSelected: (_) => widget.onSelectSeason(season.id),
-                        ),
                       );
                     },
                   ),
@@ -1235,3 +1299,94 @@ class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
     );
   }
 }
+
+class _SeasonPill extends StatefulWidget {
+  const _SeasonPill({
+    required this.label,
+    required this.selected,
+    required this.onSelect,
+    this.onDown,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onSelect;
+  final bool Function()? onDown;
+
+  @override
+  State<_SeasonPill> createState() => _SeasonPillState();
+}
+
+class _SeasonPillState extends State<_SeasonPill> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.select ||
+            key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.gameButtonA) {
+          widget.onSelect();
+          return KeyEventResult.handled;
+        }
+        if (key == LogicalKeyboardKey.arrowDown && widget.onDown != null) {
+          if (widget.onDown!()) return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onSelect,
+        child: AnimatedScale(
+          scale: _focused ? 1.05 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: _focused
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : NatColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _focused ? Colors.white : NatColors.border,
+                width: _focused ? 2.5 : 1,
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight:
+                        widget.selected ? FontWeight.w800 : FontWeight.w600,
+                    color: widget.selected || _focused
+                        ? Colors.white
+                        : NatColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 120),
+                  height: 2.5,
+                  width: widget.selected ? 28 : 0,
+                  decoration: BoxDecoration(
+                    color: NatColors.netflixRed,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+

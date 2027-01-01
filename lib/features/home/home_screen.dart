@@ -37,7 +37,24 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  final _scrollCtrl = ScrollController();
   String _filter = 'all'; // all, movies, tv, mylist
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollToTop() {
+    if (_scrollCtrl.hasClients && _scrollCtrl.offset > 0) {
+      _scrollCtrl.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -121,6 +138,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             if (seerrApi != null) ref.invalidate(seerrDiscoverProvider);
           },
           child: CustomScrollView(
+            controller: _scrollCtrl,
             slivers: [
               if (hero != null)
                 SliverToBoxAdapter(
@@ -140,6 +158,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onOpenDiscover: widget.onOpenDiscover,
                     onOpenSearch: widget.onOpenSearch,
                     onOpenProfileSwitcher: widget.onOpenProfileSwitcher,
+                    onHeroFocused: _scrollToTop,
                     onPlay: () => _openPlay(context, hero),
                     onToggleMyList: () async {
                       await api.setFavorite(hero.id, !hero.isFavorite);
@@ -483,6 +502,7 @@ class _NetflixHeroBillboard extends StatelessWidget {
     this.onOpenDiscover,
     this.onOpenSearch,
     this.onOpenProfileSwitcher,
+    this.onHeroFocused,
   });
 
   final JellyfinItem item;
@@ -500,6 +520,7 @@ class _NetflixHeroBillboard extends StatelessWidget {
   final VoidCallback? onOpenDiscover;
   final VoidCallback? onOpenSearch;
   final VoidCallback? onOpenProfileSwitcher;
+  final VoidCallback? onHeroFocused;
 
   @override
   Widget build(BuildContext context) {
@@ -512,7 +533,9 @@ class _NetflixHeroBillboard extends StatelessWidget {
           CachedNetworkImage(
             imageUrl: backdropUrl,
             fit: BoxFit.cover,
-            errorWidget: (_, _, _) => Container(color: NatColors.surface),
+            fadeInDuration: const Duration(milliseconds: 280),
+            placeholder: (_, _) => Container(color: NatColors.background),
+            errorWidget: (_, _, _) => Container(color: NatColors.background),
           ),
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -737,31 +760,37 @@ class _NetflixHeroBillboard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.icon(
-                        onPressed: onPlay,
-                        icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                        label: Text(item.isSeries ? 'Episodes' : 'Play'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: onToggleMyList,
-                        icon: Icon(
-                          item.isFavorite
-                              ? Icons.check_rounded
-                              : Icons.add_rounded,
-                          size: 18,
+                  Focus(
+                    skipTraversal: true,
+                    onFocusChange: (hasFocus) {
+                      if (hasFocus) onHeroFocused?.call();
+                    },
+                    child: Wrap(
+                      spacing: 10,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: onPlay,
+                          icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                          label: Text(item.isSeries ? 'Episodes' : 'Play'),
                         ),
-                        label: Text(item.isFavorite ? 'My List' : 'My List'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: onDetails,
-                        icon: const Icon(Icons.info_outline_rounded, size: 18),
-                        label: const Text('Info'),
-                      ),
-                    ],
+                        OutlinedButton.icon(
+                          onPressed: onToggleMyList,
+                          icon: Icon(
+                            item.isFavorite
+                                ? Icons.check_rounded
+                                : Icons.add_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('My List'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: onDetails,
+                          icon: const Icon(Icons.info_outline_rounded, size: 18),
+                          label: const Text('Info'),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

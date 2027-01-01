@@ -47,19 +47,23 @@ class _AppShellState extends ConsumerState<AppShell> {
         onOpenProfileSwitcher: () => _openProfilePicker(context),
       ),
       DiscoverScreen(
-        onOpenSettings: () => setState(() => _index = showDownloads ? 5 : 4),
+        onOpenSettings: () => setState(
+          () => _index = isTv ? 5 : (showDownloads ? 5 : 4),
+        ),
       ),
       const LibraryScreen(),
       const SearchScreen(),
-      if (showDownloads) const DownloadsScreen(),
+      if (isTv) const RequestsScreen(),
+      if (!isTv && showDownloads) const DownloadsScreen(),
       const SettingsScreen(),
     ];
 
     final safeIndex = _index.clamp(0, pages.length - 1);
 
-    // 1. Firestick / TV 10-foot NavigationRail (with direct Requests shortcut)
+    // 1. Firestick / TV 10-foot NavigationRail (with Requests as a clean tab — zero transition overlap)
     if (isTv) {
       return Scaffold(
+        backgroundColor: NatColors.background,
         body: Row(
           children: [
             NavigationRail(
@@ -75,52 +79,47 @@ class _AppShellState extends ConsumerState<AppShell> {
               ),
               trailing: Padding(
                 padding: const EdgeInsets.only(bottom: 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: 'My Requests',
-                      icon: Badge(
-                        isLabelVisible: queueCount > 0,
-                        label: Text('$queueCount'),
-                        child: const Icon(Icons.inbox_rounded),
-                      ),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const RequestsScreen(),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Refresh Library',
-                      icon: const Icon(Icons.refresh_rounded),
-                      onPressed: realtime.refreshAll,
-                    ),
-                  ],
+                child: IconButton(
+                  tooltip: 'Refresh Library',
+                  icon: const Icon(Icons.refresh_rounded),
+                  onPressed: realtime.refreshAll,
                 ),
               ),
-              destinations: const [
-                NavigationRailDestination(
+              destinations: [
+                const NavigationRailDestination(
                   icon: Icon(Icons.home_outlined),
                   selectedIcon: Icon(Icons.home_rounded),
                   label: Text('Home'),
                 ),
-                NavigationRailDestination(
+                const NavigationRailDestination(
                   icon: Icon(Icons.local_fire_department_outlined),
                   selectedIcon: Icon(Icons.local_fire_department_rounded),
                   label: Text('New & Hot'),
                 ),
-                NavigationRailDestination(
+                const NavigationRailDestination(
                   icon: Icon(Icons.video_library_outlined),
                   selectedIcon: Icon(Icons.video_library_rounded),
                   label: Text('Library'),
                 ),
-                NavigationRailDestination(
+                const NavigationRailDestination(
                   icon: Icon(Icons.search_rounded),
                   selectedIcon: Icon(Icons.search_rounded),
                   label: Text('Search'),
                 ),
                 NavigationRailDestination(
+                  icon: Badge(
+                    isLabelVisible: queueCount > 0,
+                    label: Text('$queueCount'),
+                    child: const Icon(Icons.inbox_outlined),
+                  ),
+                  selectedIcon: Badge(
+                    isLabelVisible: queueCount > 0,
+                    label: Text('$queueCount'),
+                    child: const Icon(Icons.inbox_rounded),
+                  ),
+                  label: const Text('Requests'),
+                ),
+                const NavigationRailDestination(
                   icon: Icon(Icons.settings_outlined),
                   selectedIcon: Icon(Icons.settings_rounded),
                   label: Text('Settings'),
@@ -129,7 +128,13 @@ class _AppShellState extends ConsumerState<AppShell> {
             ),
             const VerticalDivider(width: 1, color: NatColors.border),
             Expanded(
-              child: IndexedStack(index: safeIndex, children: pages),
+              child: ColoredBox(
+                color: NatColors.background,
+                child: KeyedSubtree(
+                  key: ValueKey<int>(safeIndex),
+                  child: pages[safeIndex],
+                ),
+              ),
             ),
           ],
         ),
