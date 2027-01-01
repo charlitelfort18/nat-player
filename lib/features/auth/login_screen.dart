@@ -1,12 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/services/jellyfin_api.dart';
+import '../../widgets/tv_text_field.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -120,63 +120,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     }
   }
 
-  /// Wraps a single-line [TextFormField] so Firestick D-pad Up/Down moves
-  /// focus smoothly to the adjacent control instead of trapping the cursor.
+  /// Uses [TvTextFormField] so Fire TV D-pad highlights inputs without
+  /// automatically opening the keyboard until the user clicks Select/OK.
   Widget _tvTextField({
     required TextEditingController controller,
     required InputDecoration decoration,
     TextInputType? keyboardType,
-    TextInputAction textInputAction = TextInputAction.next,
+    TextInputAction textInputAction = TextInputAction.done,
     bool obscureText = false,
     bool autofocus = false,
     String? Function(String?)? validator,
     void Function(String)? onFieldSubmitted,
   }) {
-    return Builder(
-      builder: (fieldCtx) {
-        return Focus(
-          skipTraversal: true,
-          onFocusChange: (focused) {
-            if (focused) {
-              Scrollable.ensureVisible(
-                fieldCtx,
-                alignment: 0.4,
-                duration: const Duration(milliseconds: 160),
-              );
-            }
-          },
-          onKeyEvent: (node, event) {
-            if (event is KeyDownEvent) {
-              final key = event.logicalKey;
-              if (key == LogicalKeyboardKey.arrowDown) {
-                if (!FocusScope.of(fieldCtx)
-                    .focusInDirection(TraversalDirection.down)) {
-                  FocusScope.of(fieldCtx).nextFocus();
-                }
-                return KeyEventResult.handled;
-              }
-              if (key == LogicalKeyboardKey.arrowUp) {
-                if (!FocusScope.of(fieldCtx)
-                    .focusInDirection(TraversalDirection.up)) {
-                  FocusScope.of(fieldCtx).previousFocus();
-                }
-                return KeyEventResult.handled;
-              }
-            }
-            return KeyEventResult.ignored;
-          },
-          child: TextFormField(
-            controller: controller,
-            autofocus: autofocus,
-            keyboardType: keyboardType,
-            textInputAction: textInputAction,
-            obscureText: obscureText,
-            decoration: decoration,
-            validator: validator,
-            onFieldSubmitted: onFieldSubmitted,
-          ),
-        );
-      },
+    return TvTextFormField(
+      controller: controller,
+      decoration: decoration,
+      keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      obscureText: obscureText,
+      autofocus: autofocus,
+      validator: validator,
+      onFieldSubmitted: onFieldSubmitted,
     );
   }
 
