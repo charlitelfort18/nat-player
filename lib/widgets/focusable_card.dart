@@ -50,7 +50,17 @@ class _FocusableCardState extends State<FocusableCard> {
   Widget build(BuildContext context) {
     return Focus(
       autofocus: widget.autofocus,
-      onFocusChange: (value) => setState(() => _focused = value),
+      onFocusChange: (value) {
+        setState(() => _focused = value);
+        if (value && mounted) {
+          Scrollable.ensureVisible(
+            context,
+            alignment: 0.35,
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      },
       onKeyEvent: _onKeyEvent,
       child: GestureDetector(
         onTap: widget.onTap,

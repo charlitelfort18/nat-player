@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
@@ -24,6 +25,12 @@ class NatPlayerApp extends ConsumerWidget {
       title: 'NAT Player',
       debugShowCheckedModeBanner: false,
       theme: buildNatTheme(),
+      shortcuts: <ShortcutActivator, Intent>{
+        ...WidgetsApp.defaultShortcuts,
+        const SingleActivator(LogicalKeyboardKey.select): const ActivateIntent(),
+        const SingleActivator(LogicalKeyboardKey.gameButtonA):
+            const ActivateIntent(),
+      },
       home: sessionAsync.when(
         loading: () => const Scaffold(
           body: Center(child: CircularProgressIndicator()),
