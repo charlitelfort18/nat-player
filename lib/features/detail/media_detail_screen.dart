@@ -40,6 +40,7 @@ class MediaDetailScreen extends ConsumerStatefulWidget {
 class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
   final _scrollCtrl = ScrollController();
   String? _selectedSeasonId;
+  String? _activeTab; // 'episodes', 'more', 'cast'
   bool? _favoriteOverride;
   String? _selectedAudioLang;
   String? _selectedSubtitleLang;
@@ -179,10 +180,25 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Color(0x66141414),
-                          Color(0xAA141414),
+                          Color(0x660A0A0A),
+                          Color(0x99141414),
                           NatColors.background,
                         ],
+                        stops: [0.0, 0.55, 1.0],
+                      ),
+                    ),
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Color(0xE60A0A0A),
+                          Color(0x88141414),
+                          Color(0x00141414),
+                        ],
+                        stops: [0.0, 0.45, 0.80],
                       ),
                     ),
                   ),
@@ -457,8 +473,53 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
             ),
           ),
 
-          // Seasons & Episodes if Series
-          if (item.isSeries)
+          // Netflix TV Tabbed Sections: Episodes | More Like This | Cast & Crew
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(pad, 20, pad, 4),
+              child: Builder(
+                builder: (context) {
+                  final effectiveTab =
+                      _activeTab ?? (item.isSeries ? 'episodes' : 'more');
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Divider(color: NatColors.border, height: 1),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          if (item.isSeries)
+                            _SeasonPill(
+                              label: 'Episodes',
+                              selected: effectiveTab == 'episodes',
+                              onSelect: () =>
+                                  setState(() => _activeTab = 'episodes'),
+                            ),
+                          _SeasonPill(
+                            label: 'More Like This',
+                            selected: effectiveTab == 'more',
+                            onSelect: () => setState(() => _activeTab = 'more'),
+                          ),
+                          if (item.people.isNotEmpty)
+                            _SeasonPill(
+                              label: 'Cast & Crew',
+                              selected: effectiveTab == 'cast',
+                              onSelect: () =>
+                                  setState(() => _activeTab = 'cast'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+
+          // Tab 1: Seasons & Episodes (only mounted when Episodes tab is active)
+          if (item.isSeries && (_activeTab ?? 'episodes') == 'episodes')
             _SeriesEpisodesSliver(
               seriesId: item.id,
               selectedSeasonId: _selectedSeasonId,
@@ -467,238 +528,253 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
               onSelectSeason: (id) => setState(() => _selectedSeasonId = id),
             ),
 
-          // Cast & Crew Row (with tappable actor/director filmography)
-          if (item.people.isNotEmpty)
+          // Tab 2: Cast & Crew (only mounted when Cast & Crew tab is active)
+          if (item.people.isNotEmpty &&
+              (_activeTab ?? (item.isSeries ? 'episodes' : 'more')) == 'cast')
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.only(top: 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: pad),
-                      child: const Text(
-                        'Cast & Crew',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                padding: const EdgeInsets.only(top: 18),
+                child: SizedBox(
+                  height: 156,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: pad,
+                      vertical: 4,
+                    ),
+                    itemCount: item.people.take(20).length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    itemBuilder: (context, index) {
+                      final person = item.people[index];
+                      return FocusableCard(
+                        borderRadius: 12,
+                        onTap: () =>
+                            _showPersonFilmography(context, ref, person),
+                        child: Container(
+                          width: 92,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 6,
+                          ),
+                          child: Column(
+                            children: [
+                              CircleAvatar(
+                                radius: 36,
+                                backgroundColor: NatColors.surfaceElevated,
+                                backgroundImage: person.primaryImageTag != null
+                                    ? CachedNetworkImageProvider(
+                                        api.primaryImageUrl(
+                                          person.id,
+                                          maxWidth: 200,
+                                          tag: person.primaryImageTag,
+                                        ),
+                                      )
+                                    : null,
+                                child: person.primaryImageTag == null
+                                    ? Text(
+                                        person.name[0].toUpperCase(),
+                                        style: const TextStyle(
+                                          fontSize: 22,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                person.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (person.role != null &&
+                                  person.role!.isNotEmpty)
+                                Text(
+                                  person.role!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: NatColors.textSecondary,
+                                  ),
+                                )
+                              else
+                                Text(
+                                  person.type,
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    color: NatColors.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+
+          // Tab 3: More Like This (Powered by Seerr/TMDB recommendations when available, Jellyfin fallback)
+          if ((_activeTab ?? (item.isSeries ? 'episodes' : 'more')) == 'more')
+            if (ref.watch(seerrApiProvider) != null && item.tmdbId != null)
+              ref
+                  .watch(
+                    seerrRecommendationsProvider((
+                      mediaType: item.isSeries ? 'tv' : 'movie',
+                      tmdbId: item.tmdbId!,
+                    )),
+                  )
+                  .when(
+                    loading: () => const SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(child: CircularProgressIndicator()),
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 152,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
+                    error: (_, _) =>
+                        const SliverToBoxAdapter(child: SizedBox.shrink()),
+                    data: (recs) {
+                      if (recs.isEmpty) {
+                        return SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: pad,
+                              vertical: 20,
+                            ),
+                            child: const Text(
+                              'No recommendations found yet.',
+                              style: TextStyle(color: NatColors.textSecondary),
+                            ),
+                          ),
+                        );
+                      }
+                      return SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 18),
+                          child: MediaRow(
+                            title: 'Recommended For You',
+                            horizontalPadding: pad,
+                            height: (posterW * 1.5) + 58,
+                            itemCount: recs.length,
+                            itemBuilder: (context, index) {
+                              final rec = recs[index];
+                              final badge =
+                                  rec.status == SeerrMediaStatus.unknown
+                                      ? 'Get It'
+                                      : (rec.status ==
+                                              SeerrMediaStatus.available
+                                          ? 'Ready'
+                                          : rec.status.label);
+                              return MediaPosterCard(
+                                width: posterW,
+                                title: rec.title,
+                                subtitle: [
+                                  if (rec.year != null) rec.year!,
+                                  rec.isTv ? 'TV' : 'Movie',
+                                ].join(' · '),
+                                imageUrl: rec.posterUrl,
+                                statusBadge: badge,
+                                statusColor:
+                                    rec.status == SeerrMediaStatus.unknown
+                                        ? NatColors.netflixRed
+                                        : seerrStatusColor(rec.status),
+                                onTap: () {
+                                  if (rec.status.isPlayable &&
+                                      (rec.jellyfinMediaId?.isNotEmpty ??
+                                          false)) {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => MediaDetailScreen(
+                                          itemId: rec.jellyfinMediaId!,
+                                        ),
+                                      ),
+                                    );
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => SeerrDetailScreen(
+                                          tmdbId: rec.tmdbId,
+                                          mediaType: rec.mediaType,
+                                          initialItem: rec,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  )
+            else
+              similarAsync.when(
+                loading: () => const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  ),
+                ),
+                error: (_, _) =>
+                    const SliverToBoxAdapter(child: SizedBox.shrink()),
+                data: (similar) {
+                  if (similar.isEmpty) {
+                    return SliverToBoxAdapter(
+                      child: Padding(
                         padding: EdgeInsets.symmetric(
                           horizontal: pad,
-                          vertical: 4,
+                          vertical: 20,
                         ),
-                        itemCount: item.people.take(20).length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 12),
+                        child: const Text(
+                          'No similar titles found yet.',
+                          style: TextStyle(color: NatColors.textSecondary),
+                        ),
+                      ),
+                    );
+                  }
+                  return SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 18),
+                      child: MediaRow(
+                        title: 'Similar In Your Library',
+                        horizontalPadding: pad,
+                        height: (posterW * 1.5) + 58,
+                        itemCount: similar.length,
                         itemBuilder: (context, index) {
-                          final person = item.people[index];
-                          return FocusableCard(
-                            borderRadius: 12,
-                            onTap: () =>
-                                _showPersonFilmography(context, ref, person),
-                            child: Container(
-                              width: 92,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 6,
-                              ),
-                              child: Column(
-                                children: [
-                                  CircleAvatar(
-                                    radius: 36,
-                                    backgroundColor: NatColors.surfaceElevated,
-                                    backgroundImage:
-                                        person.primaryImageTag != null
-                                            ? CachedNetworkImageProvider(
-                                                api.primaryImageUrl(
-                                                  person.id,
-                                                  maxWidth: 200,
-                                                  tag: person.primaryImageTag,
-                                                ),
-                                              )
-                                            : null,
-                                    child: person.primaryImageTag == null
-                                        ? Text(
-                                            person.name[0].toUpperCase(),
-                                            style: const TextStyle(
-                                              fontSize: 22,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          )
-                                        : null,
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    person.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  if (person.role != null &&
-                                      person.role!.isNotEmpty)
-                                    Text(
-                                      person.role!,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: NatColors.textSecondary,
-                                      ),
-                                    )
-                                  else
-                                    Text(
-                                      person.type,
-                                      maxLines: 1,
-                                      style: const TextStyle(
-                                        fontSize: 10,
-                                        color: NatColors.textSecondary,
-                                      ),
-                                    ),
-                                ],
+                          final sim = similar[index];
+                          return MediaPosterCard(
+                            width: posterW,
+                            title: sim.name,
+                            subtitle: sim.displaySubtitle,
+                            imageUrl: api.primaryImageUrl(
+                              sim.id,
+                              tag: sim.primaryImageTag,
+                            ),
+                            qualityBadges: sim.qualityBadges,
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => MediaDetailScreen(
+                                  itemId: sim.id,
+                                  initialItem: sim,
+                                ),
                               ),
                             ),
                           );
                         },
                       ),
                     ),
-                  ],
-                ),
+                  );
+                },
               ),
-            ),
-
-          // More Like This (Powered by Seerr/TMDB recommendations when available, Jellyfin fallback)
-          if (ref.watch(seerrApiProvider) != null && item.tmdbId != null)
-            ref
-                .watch(
-                  seerrRecommendationsProvider((
-                    mediaType: item.isSeries ? 'tv' : 'movie',
-                    tmdbId: item.tmdbId!,
-                  )),
-                )
-                .when(
-                  loading: () =>
-                      const SliverToBoxAdapter(child: SizedBox.shrink()),
-                  error: (_, _) =>
-                      const SliverToBoxAdapter(child: SizedBox.shrink()),
-                  data: (recs) {
-                    if (recs.isEmpty) {
-                      return const SliverToBoxAdapter(child: SizedBox.shrink());
-                    }
-                    return SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 24),
-                        child: MediaRow(
-                          title: 'More Like This',
-                          horizontalPadding: pad,
-                          height: (posterW * 1.5) + 58,
-                          itemCount: recs.length,
-                          itemBuilder: (context, index) {
-                            final rec = recs[index];
-                            final badge =
-                                rec.status == SeerrMediaStatus.unknown
-                                    ? 'Get It'
-                                    : (rec.status == SeerrMediaStatus.available
-                                        ? 'Ready'
-                                        : rec.status.label);
-                            return MediaPosterCard(
-                              width: posterW,
-                              title: rec.title,
-                              subtitle: [
-                                if (rec.year != null) rec.year!,
-                                rec.isTv ? 'TV' : 'Movie',
-                              ].join(' · '),
-                              imageUrl: rec.posterUrl,
-                              rating: rec.voteAverage,
-                              statusBadge: badge,
-                              statusColor:
-                                  rec.status == SeerrMediaStatus.unknown
-                                      ? NatColors.netflixRed
-                                      : seerrStatusColor(rec.status),
-                              onTap: () {
-                                if (rec.status.isPlayable &&
-                                    (rec.jellyfinMediaId?.isNotEmpty ??
-                                        false)) {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => MediaDetailScreen(
-                                        itemId: rec.jellyfinMediaId!,
-                                      ),
-                                    ),
-                                  );
-                                } else {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => SeerrDetailScreen(
-                                        tmdbId: rec.tmdbId,
-                                        mediaType: rec.mediaType,
-                                        initialItem: rec,
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                    );
-                  },
-                )
-          else
-            similarAsync.when(
-              loading: () => const SliverToBoxAdapter(child: SizedBox.shrink()),
-              error: (_, _) =>
-                  const SliverToBoxAdapter(child: SizedBox.shrink()),
-              data: (similar) {
-                if (similar.isEmpty) {
-                  return const SliverToBoxAdapter(child: SizedBox.shrink());
-                }
-                return SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: MediaRow(
-                      title: 'More Like This',
-                      horizontalPadding: pad,
-                      height: (posterW * 1.5) + 58,
-                      itemCount: similar.length,
-                      itemBuilder: (context, index) {
-                        final sim = similar[index];
-                        return MediaPosterCard(
-                          width: posterW,
-                          title: sim.name,
-                          subtitle: sim.displaySubtitle,
-                          imageUrl: api.primaryImageUrl(
-                            sim.id,
-                            tag: sim.primaryImageTag,
-                          ),
-                          rating: sim.communityRating,
-                          qualityBadges: sim.qualityBadges,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => MediaDetailScreen(
-                                itemId: sim.id,
-                                initialItem: sim,
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
 
           const SliverToBoxAdapter(child: SizedBox(height: 56)),
         ],

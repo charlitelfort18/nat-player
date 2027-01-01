@@ -543,12 +543,26 @@ class _NetflixHeroBillboard extends StatelessWidget {
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
-                  Color(0x99111114),
-                  Color(0x33111114),
-                  Color(0xAA111114),
+                  Color(0x660A0A0A),
+                  Color(0x1A141414),
+                  Color(0xBF141414),
                   NatColors.background,
                 ],
-                stops: [0.0, 0.28, 0.72, 1.0],
+                stops: [0.0, 0.30, 0.72, 1.0],
+              ),
+            ),
+          ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Color(0xE60A0A0A),
+                  Color(0x99141414),
+                  Color(0x00141414),
+                ],
+                stops: [0.0, 0.42, 0.78],
               ),
             ),
           ),

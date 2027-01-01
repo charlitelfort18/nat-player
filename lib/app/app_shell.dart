@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -26,6 +27,7 @@ class AppShell extends ConsumerStatefulWidget {
 
 class _AppShellState extends ConsumerState<AppShell> {
   int _index = 0;
+  bool _sidebarExpanded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -60,71 +62,136 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     final safeIndex = _index.clamp(0, pages.length - 1);
 
-    // 1. Firestick / TV 10-foot NavigationRail (with Requests as a clean tab — zero transition overlap)
+    // 1. Firestick / TV Netflix-style Expandable Left Sidebar
     if (isTv) {
+      final navDestinations = <({
+        IconData icon,
+        IconData selectedIcon,
+        String label,
+        int badge,
+      })>[
+        (
+          icon: Icons.home_outlined,
+          selectedIcon: Icons.home_rounded,
+          label: 'Home',
+          badge: 0,
+        ),
+        (
+          icon: Icons.local_fire_department_outlined,
+          selectedIcon: Icons.local_fire_department_rounded,
+          label: 'New & Hot',
+          badge: 0,
+        ),
+        (
+          icon: Icons.video_library_outlined,
+          selectedIcon: Icons.video_library_rounded,
+          label: 'Library',
+          badge: 0,
+        ),
+        (
+          icon: Icons.search_rounded,
+          selectedIcon: Icons.search_rounded,
+          label: 'Search',
+          badge: 0,
+        ),
+        (
+          icon: Icons.inbox_outlined,
+          selectedIcon: Icons.inbox_rounded,
+          label: 'Requests',
+          badge: queueCount,
+        ),
+        (
+          icon: Icons.settings_outlined,
+          selectedIcon: Icons.settings_rounded,
+          label: 'Settings',
+          badge: 0,
+        ),
+      ];
+
       return Scaffold(
         backgroundColor: NatColors.background,
         body: Row(
           children: [
-            NavigationRail(
-              selectedIndex: safeIndex,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              extended: MediaQuery.sizeOf(context).width >= 1180,
-              leading: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                child: _NatBrandMark(
-                  username: config?.jellyfinUsername ?? 'U',
-                  onProfileTap: () => _openProfilePicker(context),
+            Focus(
+              skipTraversal: true,
+              onFocusChange: (focused) {
+                if (_sidebarExpanded != focused) {
+                  setState(() => _sidebarExpanded = focused);
+                }
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: _sidebarExpanded ? 216 : 74,
+                color: NatColors.canvasBlack,
+                child: SafeArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 16),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: _TvSidebarItem(
+                          expanded: _sidebarExpanded,
+                          selected: false,
+                          icon: Icons.person_rounded,
+                          label: config?.jellyfinUsername ?? 'Profile',
+                          customLeading: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: NatColors.netflixRed,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              (config?.jellyfinUsername ?? 'N')
+                                  .substring(0, 1)
+                                  .toUpperCase(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ),
+                          onTap: () => _openProfilePicker(context),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Expanded(
+                        child: ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          itemCount: navDestinations.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 4),
+                          itemBuilder: (context, i) {
+                            final d = navDestinations[i];
+                            final selected = safeIndex == i;
+                            return _TvSidebarItem(
+                              expanded: _sidebarExpanded,
+                              selected: selected,
+                              icon: selected ? d.selectedIcon : d.icon,
+                              label: d.label,
+                              badgeCount: d.badge,
+                              onTap: () => setState(() => _index = i),
+                            );
+                          },
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
+                        child: _TvSidebarItem(
+                          expanded: _sidebarExpanded,
+                          selected: false,
+                          icon: Icons.refresh_rounded,
+                          label: 'Refresh',
+                          onTap: realtime.refreshAll,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              trailing: Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: IconButton(
-                  tooltip: 'Refresh Library',
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: realtime.refreshAll,
-                ),
-              ),
-              destinations: [
-                const NavigationRailDestination(
-                  icon: Icon(Icons.home_outlined),
-                  selectedIcon: Icon(Icons.home_rounded),
-                  label: Text('Home'),
-                ),
-                const NavigationRailDestination(
-                  icon: Icon(Icons.local_fire_department_outlined),
-                  selectedIcon: Icon(Icons.local_fire_department_rounded),
-                  label: Text('New & Hot'),
-                ),
-                const NavigationRailDestination(
-                  icon: Icon(Icons.video_library_outlined),
-                  selectedIcon: Icon(Icons.video_library_rounded),
-                  label: Text('Library'),
-                ),
-                const NavigationRailDestination(
-                  icon: Icon(Icons.search_rounded),
-                  selectedIcon: Icon(Icons.search_rounded),
-                  label: Text('Search'),
-                ),
-                NavigationRailDestination(
-                  icon: Badge(
-                    isLabelVisible: queueCount > 0,
-                    label: Text('$queueCount'),
-                    child: const Icon(Icons.inbox_outlined),
-                  ),
-                  selectedIcon: Badge(
-                    isLabelVisible: queueCount > 0,
-                    label: Text('$queueCount'),
-                    child: const Icon(Icons.inbox_rounded),
-                  ),
-                  label: const Text('Requests'),
-                ),
-                const NavigationRailDestination(
-                  icon: Icon(Icons.settings_outlined),
-                  selectedIcon: Icon(Icons.settings_rounded),
-                  label: Text('Settings'),
-                ),
-              ],
             ),
             const VerticalDivider(width: 1, color: NatColors.border),
             Expanded(
@@ -354,55 +421,117 @@ class _AppShellState extends ConsumerState<AppShell> {
   }
 }
 
-class _NatBrandMark extends StatelessWidget {
-  const _NatBrandMark({
-    required this.username,
-    required this.onProfileTap,
+class _TvSidebarItem extends StatefulWidget {
+  const _TvSidebarItem({
+    required this.expanded,
+    required this.selected,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.badgeCount = 0,
+    this.customLeading,
   });
 
-  final String username;
-  final VoidCallback onProfileTap;
+  final bool expanded;
+  final bool selected;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final int badgeCount;
+  final Widget? customLeading;
+
+  @override
+  State<_TvSidebarItem> createState() => _TvSidebarItemState();
+}
+
+class _TvSidebarItemState extends State<_TvSidebarItem> {
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-            color: NatColors.netflixRed,
-            borderRadius: BorderRadius.circular(8),
+    final iconWidget = widget.customLeading ??
+        Badge(
+          isLabelVisible: widget.badgeCount > 0,
+          label: Text('${widget.badgeCount}'),
+          child: Icon(
+            widget.icon,
+            size: 22,
+            color: widget.selected || _focused
+                ? Colors.white
+                : NatColors.textSecondary,
           ),
-          alignment: Alignment.center,
-          child: const Text(
-            'N',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w900,
-              fontSize: 20,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        InkWell(
-          onTap: onProfileTap,
-          borderRadius: BorderRadius.circular(20),
-          child: CircleAvatar(
-            radius: 15,
-            backgroundColor: NatColors.surfaceElevated,
-            child: Text(
-              username.isEmpty ? 'U' : username[0].toUpperCase(),
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-                fontSize: 12,
+        );
+
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _focused ? 1.03 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            height: 46,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: _focused
+                  ? Colors.white.withValues(alpha: 0.16)
+                  : (widget.selected
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.transparent),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _focused ? Colors.white : Colors.transparent,
+                width: _focused ? 2 : 0,
               ),
             ),
+            child: Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 3.5,
+                  height: widget.selected ? 22 : 0,
+                  margin: const EdgeInsets.only(right: 8),
+                  decoration: BoxDecoration(
+                    color: NatColors.netflixRed,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                iconWidget,
+                if (widget.expanded) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: widget.selected || _focused
+                            ? FontWeight.w800
+                            : FontWeight.w500,
+                        color: widget.selected || _focused
+                            ? Colors.white
+                            : NatColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
-      ],
+      ),
     );
   }
 }

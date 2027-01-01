@@ -1,13 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
-/// Netflix-inspired deep cinema dark palette for NAT Player.
+/// Netflix-inspired pure dark charcoal/black palette (zero blue tint).
 class NatColors {
-  static const background = Color(0xFF111114);
-  static const surface = Color(0xFF1A1A1F);
-  static const surfaceElevated = Color(0xFF24242B);
-  static const border = Color(0xFF2E2E38);
+  static const canvasBlack = Color(0xFF0A0A0A);
+  static const background = Color(0xFF141414);
+  static const surface = Color(0xFF1C1C1C);
+  static const surfaceElevated = Color(0xFF262626);
+  static const border = Color(0xFF333333);
 
-  /// Netflix-inspired cinema red for progress bars, branding, and primary highlights.
+  /// Netflix-inspired cinema red for progress bars, branding, and active indicators.
   static const netflixRed = Color(0xFFE50914);
   static const accent = Color(0xFFE50914);
   static const accentGlow = Color(0xFFFFFFFF);
@@ -16,8 +17,8 @@ class NatColors {
   static const success = Color(0xFF22C55E);
   static const warning = Color(0xFFFBBF24);
   static const danger = Color(0xFFEF4444);
-  static const textPrimary = Color(0xFFF8F9FA);
-  static const textSecondary = Color(0xFFA3A7B5);
+  static const textPrimary = Color(0xFFF5F5F5);
+  static const textSecondary = Color(0xFFA3A3A3);
 }
 
 ThemeData buildNatTheme() {
@@ -170,7 +171,7 @@ ThemeData buildNatTheme() {
       ),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: const Color(0xFF0C0C0F),
+      backgroundColor: NatColors.canvasBlack,
       indicatorColor: Colors.white.withValues(alpha: 0.14),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);
@@ -182,7 +183,7 @@ ThemeData buildNatTheme() {
       }),
     ),
     navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: const Color(0xFF0C0C0F),
+      backgroundColor: NatColors.canvasBlack,
       indicatorColor: NatColors.netflixRed.withValues(alpha: 0.25),
       selectedIconTheme: const IconThemeData(color: Colors.white),
       unselectedIconTheme: const IconThemeData(color: NatColors.textSecondary),

@@ -234,7 +234,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                   item.id,
                                   tag: item.primaryImageTag,
                                 ),
-                                rating: item.communityRating,
                                 qualityBadges: item.qualityBadges,
                                 progress: item.progressFraction,
                                 onTap: () => Navigator.of(context).push(
