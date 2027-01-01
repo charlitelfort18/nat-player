@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +39,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   late final VideoController _videoController;
   JellyfinApi? _api;
 
+  final FocusNode _rootFocus = FocusNode(debugLabel: 'PlayerRoot');
+  final FocusNode _playPauseFocus = FocusNode(debugLabel: 'PlayerPlayPause');
+  final FocusNode _audioFocus = FocusNode(debugLabel: 'PlayerAudio');
+
   String _playSessionId = '';
   String _mediaSourceId = '';
   List<MediaSegment> _segments = const [];
@@ -53,6 +58,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _isDisposed = false;
   bool _reportedStop = false;
   bool _fillScreen = false;
+  bool _useSoftwareDecoder = false;
   double _playbackRate = 1.0;
   double _brightnessOverlay = 0.0; // 0.0 = full bright, 0.7 = dimmed
   double _volume = 100.0;
@@ -77,7 +83,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _player = Player(
       configuration: const PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
     );
-    _videoController = VideoController(_player);
+    _videoController = VideoController(
+      _player,
+      configuration: VideoControllerConfiguration(
+        enableHardwareAcceleration: true,
+        androidAttachSurfaceAfterVideoParameters: false,
+      ),
+    );
+
+    // Fix Fire TV / Android MediaCodec zero-copy stride corruption (green lines)
+    // and ensure crisp native-resolution rendering + HDR tone-mapping.
+    if (Platform.isAndroid && _player.platform is NativePlayer) {
+      final native = _player.platform as NativePlayer;
+      unawaited(native.setProperty('hwdec', 'mediacodec-copy'));
+      unawaited(native.setProperty('gpu-dumb-mode', 'no'));
+      unawaited(native.setProperty('scale', 'bilinear'));
+      unawaited(native.setProperty('hdr-compute-peak', 'no'));
+      unawaited(native.setProperty('tone-mapping', 'hable'));
+    }
 
     WakelockPlus.enable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -320,9 +343,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   void _scheduleHideControls() {
     _hideControlsTimer?.cancel();
-    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+    _hideControlsTimer = Timer(const Duration(seconds: 5), () {
       if (mounted && _player.state.playing) {
         setState(() => _showControls = false);
+        _rootFocus.requestFocus();
       }
     });
   }
@@ -420,32 +444,77 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _scheduleHideControls();
   }
 
+  Future<void> _toggleDecoderMode() async {
+    if (_player.platform is! NativePlayer) return;
+    final nextSw = !_useSoftwareDecoder;
+    final native = _player.platform as NativePlayer;
+    await native.setProperty('hwdec', nextSw ? 'no' : 'mediacodec-copy');
+    if (mounted) {
+      setState(() => _useSoftwareDecoder = nextSw);
+      _showToast(nextSw ? 'Decoder: Software (Safe)' : 'Decoder: Hardware');
+      _scheduleHideControls();
+    }
+  }
+
+  void _revealControlsAndFocus(FocusNode target) {
+    setState(() => _showControls = true);
+    _scheduleHideControls();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) target.requestFocus();
+    });
+  }
+
   KeyEventResult _handleRemoteKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
-    if (key == LogicalKeyboardKey.select ||
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.space ||
-        key == LogicalKeyboardKey.mediaPlayPause) {
+    // Dedicated hardware media keys ALWAYS work even when HUD is visible.
+    if (key == LogicalKeyboardKey.mediaPlayPause) {
       _player.playOrPause();
       _revealControls();
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowLeft ||
-        key == LogicalKeyboardKey.mediaRewind) {
+    if (key == LogicalKeyboardKey.mediaRewind) {
       _seekRelative(-10);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowRight ||
-        key == LogicalKeyboardKey.mediaFastForward) {
+    if (key == LogicalKeyboardKey.mediaFastForward) {
       _seekRelative(30);
       return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown) {
-      _revealControls();
+
+    // When HUD is visible, let D-pad Up/Down/Left/Right/Select navigate
+    // freely across top bar buttons (Audio, Subtitles, Episodes, Speed, etc.)
+    // and center Play/Pause/Seek controls!
+    if (_showControls) {
+      _scheduleHideControls();
       return KeyEventResult.ignored;
+    }
+
+    // When HUD is hidden (fullscreen playback):
+    if (key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.space) {
+      _player.playOrPause();
+      _revealControlsAndFocus(_playPauseFocus);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _seekRelative(-10);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _seekRelative(30);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      // Up reveals the HUD and jumps straight to the top bar (Audio/Subtitles)
+      _revealControlsAndFocus(_audioFocus);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _revealControlsAndFocus(_playPauseFocus);
+      return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
@@ -477,6 +546,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
               if (isSubtitle)
                 ListTile(
+                  autofocus: true,
                   leading: const Icon(Icons.subtitles_off_outlined),
                   title: const Text('Off'),
                   onTap: () {
@@ -484,7 +554,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     Navigator.pop(ctx);
                   },
                 ),
-              ...tracks.map((track) {
+              ...tracks.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final track = entry.value;
                 final title = isSubtitle
                     ? ((track as SubtitleTrack).title ??
                         track.language ??
@@ -493,6 +565,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         track.language ??
                         track.id);
                 return ListTile(
+                  autofocus: !isSubtitle && idx == 0,
                   leading: Icon(
                     isSubtitle
                         ? Icons.subtitles_outlined
@@ -566,6 +639,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _tracksSub?.cancel();
     _errorSub?.cancel();
     _completedSub?.cancel();
+    _rootFocus.dispose();
+    _playPauseFocus.dispose();
+    _audioFocus.dispose();
 
     final position = _player.state.position;
     if (!_reportedStop &&
@@ -614,6 +690,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       child: Scaffold(
         backgroundColor: Colors.black,
         body: Focus(
+          focusNode: _rootFocus,
           autofocus: true,
           onKeyEvent: _handleRemoteKey,
           child: GestureDetector(
@@ -833,7 +910,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                     );
                                   },
                                 ),
+                                if (Platform.isAndroid)
+                                  TextButton(
+                                    onPressed: _toggleDecoderMode,
+                                    child: Text(
+                                      _useSoftwareDecoder ? 'SW' : 'HW',
+                                      style: TextStyle(
+                                        color: _useSoftwareDecoder
+                                            ? NatColors.warning
+                                            : Colors.white,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
                                 IconButton(
+                                  focusNode: _audioFocus,
                                   tooltip: 'Audio Tracks',
                                   icon: const Icon(Icons.audiotrack_rounded),
                                   onPressed: () =>
@@ -859,6 +950,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                               ),
                               const SizedBox(width: 28),
                               IconButton(
+                                focusNode: _playPauseFocus,
+                                autofocus: true,
                                 iconSize: 58,
                                 icon: Icon(
                                   _player.state.playing

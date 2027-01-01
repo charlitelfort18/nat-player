@@ -13,7 +13,90 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
   @override
   Future<ServerConfig?> build() async {
     final storage = ref.read(storageServiceProvider);
-    return storage.loadConfig();
+    final local = await storage.loadConfig();
+    if (local != null &&
+        local.isJellyfinConnected &&
+        (!local.seerrUrl.trim().isNotEmpty || !local.hasArrConfigured)) {
+      final synced = await _pullFromJellyfin(local, forceOverwrite: false);
+      if (synced != local) {
+        await storage.saveConfig(synced);
+        return synced;
+      }
+    }
+    return local;
+  }
+
+  Future<ServerConfig> _pullFromJellyfin(
+    ServerConfig base, {
+    required bool forceOverwrite,
+  }) async {
+    if (!base.isJellyfinConnected) return base;
+    try {
+      final api = JellyfinApi.fromConfig(base);
+      final prefs = await api.getNatPlayerPrefs();
+      if (prefs.isEmpty) return base;
+
+      String pick(String key, String current) {
+        final remote = (prefs[key] ?? '').trim();
+        if (remote.isEmpty) return current;
+        if (forceOverwrite || current.trim().isEmpty) return remote;
+        return current;
+      }
+
+      final next = base.copyWith(
+        seerrUrl: pick('seerrUrl', base.seerrUrl),
+        seerrApiKey: pick('seerrApiKey', base.seerrApiKey),
+        sonarrUrl: pick('sonarrUrl', base.sonarrUrl),
+        sonarrApiKey: pick('sonarrApiKey', base.sonarrApiKey),
+        radarrUrl: pick('radarrUrl', base.radarrUrl),
+        radarrApiKey: pick('radarrApiKey', base.radarrApiKey),
+        preferredAudioLang:
+            pick('preferredAudioLang', base.preferredAudioLang),
+        preferredSubtitleLang:
+            pick('preferredSubtitleLang', base.preferredSubtitleLang),
+      );
+      return next;
+    } catch (_) {
+      return base;
+    }
+  }
+
+  Future<void> _pushToJellyfin(ServerConfig config) async {
+    if (!config.isJellyfinConnected) return;
+    final prefs = <String, String>{
+      if (config.seerrUrl.trim().isNotEmpty) 'seerrUrl': config.seerrUrl.trim(),
+      if (config.seerrApiKey.trim().isNotEmpty)
+        'seerrApiKey': config.seerrApiKey.trim(),
+      if (config.sonarrUrl.trim().isNotEmpty)
+        'sonarrUrl': config.sonarrUrl.trim(),
+      if (config.sonarrApiKey.trim().isNotEmpty)
+        'sonarrApiKey': config.sonarrApiKey.trim(),
+      if (config.radarrUrl.trim().isNotEmpty)
+        'radarrUrl': config.radarrUrl.trim(),
+      if (config.radarrApiKey.trim().isNotEmpty)
+        'radarrApiKey': config.radarrApiKey.trim(),
+      'preferredAudioLang': config.preferredAudioLang,
+      'preferredSubtitleLang': config.preferredSubtitleLang,
+    };
+    if (prefs.isEmpty) return;
+    try {
+      await JellyfinApi.fromConfig(config).saveNatPlayerPrefs(prefs);
+    } catch (_) {}
+  }
+
+  /// Manually pulls the latest Seerr / Sonarr / Radarr config synced to your
+  /// Jellyfin server from another device (e.g. iPhone/iPad → Firestick).
+  Future<bool> syncFromJellyfinServer() async {
+    final current = state.asData?.value;
+    if (current == null || !current.isJellyfinConnected) return false;
+    final api = JellyfinApi.fromConfig(current);
+    final prefs = await api.getNatPlayerPrefs();
+    if (prefs.isEmpty) return false;
+    final synced = await _pullFromJellyfin(current, forceOverwrite: true);
+    final storage = ref.read(storageServiceProvider);
+    await storage.saveConfig(synced);
+    state = AsyncData(synced);
+    return true;
   }
 
   List<SavedProfile> _upsertProfile(
@@ -72,7 +155,7 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       newProfile,
     );
 
-    final config = (previous ??
+    var config = (previous ??
             ServerConfig(
               jellyfinUrl: jellyfinUrl.trim(),
               jellyfinAccessToken: auth.accessToken,
@@ -93,8 +176,14 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       savedProfiles: profiles,
     );
 
+    // Pull any Seerr / Sonarr / Radarr config already synced on this Jellyfin server
+    config = await _pullFromJellyfin(config, forceOverwrite: false);
+
     await storage.saveConfig(config);
     state = AsyncData(config);
+    if (config.seerrUrl.trim().isNotEmpty || config.hasArrConfigured) {
+      await _pushToJellyfin(config);
+    }
   }
 
   Future<void> loginWithQuickConnect({
@@ -123,7 +212,7 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       newProfile,
     );
 
-    final config = ServerConfig(
+    var config = ServerConfig(
       jellyfinUrl: jellyfinUrl.trim(),
       jellyfinAccessToken: auth.accessToken,
       jellyfinUserId: auth.userId,
@@ -143,8 +232,14 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
       savedProfiles: profiles,
     );
 
+    // Pull any Seerr / Sonarr / Radarr config already synced on this Jellyfin server
+    config = await _pullFromJellyfin(config, forceOverwrite: false);
+
     await storage.saveConfig(config);
     state = AsyncData(config);
+    if (config.seerrUrl.trim().isNotEmpty || config.hasArrConfigured) {
+      await _pushToJellyfin(config);
+    }
   }
 
   List<SavedProfile> _existingProfilesWithCurrent(ServerConfig? previous) {
@@ -234,6 +329,9 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
     final storage = ref.read(storageServiceProvider);
     await storage.saveConfig(updated);
     state = AsyncData(updated);
+    // Sync Seerr / Sonarr / Radarr / language settings back to your Jellyfin
+    // server so your iPhone, iPad, and Firestick all receive them automatically.
+    await _pushToJellyfin(updated);
   }
 
   Future<void> signOut() async {

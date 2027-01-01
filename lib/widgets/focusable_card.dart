@@ -13,6 +13,7 @@ class FocusableCard extends StatefulWidget {
     this.borderRadius = 12,
     this.focusColor = NatColors.accentGlow,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final Widget child;
@@ -21,6 +22,7 @@ class FocusableCard extends StatefulWidget {
   final double borderRadius;
   final Color focusColor;
   final bool autofocus;
+  final FocusNode? focusNode;
 
   @override
   State<FocusableCard> createState() => _FocusableCardState();
@@ -49,6 +51,7 @@ class _FocusableCardState extends State<FocusableCard> {
   @override
   Widget build(BuildContext context) {
     return Focus(
+      focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: (value) {
         setState(() => _focused = value);

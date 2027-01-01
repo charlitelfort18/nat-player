@@ -11,6 +11,7 @@ import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
 import '../../widgets/media_poster_card.dart';
 import '../../widgets/media_row.dart';
+import '../../widgets/tv_text_field.dart';
 import '../detail/media_detail_screen.dart';
 import '../discover/discover_screen.dart';
 import '../discover/seerr_detail_screen.dart';
@@ -64,8 +65,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         children: [
           Padding(
             padding: EdgeInsets.fromLTRB(pad, 8, pad, 16),
-            child: TextField(
+            child: TvTextFormField(
               controller: _controller,
+              forceTvMode: config?.forceTvMode,
               onChanged: _onChanged,
               textInputAction: TextInputAction.search,
               decoration: InputDecoration(

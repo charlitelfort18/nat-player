@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -417,19 +418,27 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
                     ),
                     const SizedBox(height: 12),
                     SizedBox(
-                      height: 136,
+                      height: 152,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
-                        padding: EdgeInsets.symmetric(horizontal: pad),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: pad,
+                          vertical: 4,
+                        ),
                         itemCount: item.people.take(20).length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 14),
+                        separatorBuilder: (_, _) => const SizedBox(width: 12),
                         itemBuilder: (context, index) {
                           final person = item.people[index];
-                          return GestureDetector(
+                          return FocusableCard(
+                            borderRadius: 12,
                             onTap: () =>
                                 _showPersonFilmography(context, ref, person),
-                            child: SizedBox(
-                              width: 84,
+                            child: Container(
+                              width: 92,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 6,
+                              ),
                               child: Column(
                                 children: [
                                   CircleAvatar(
@@ -974,7 +983,7 @@ class _TrackChip extends StatelessWidget {
   }
 }
 
-class _SeriesEpisodesSliver extends ConsumerWidget {
+class _SeriesEpisodesSliver extends ConsumerStatefulWidget {
   const _SeriesEpisodesSliver({
     required this.seriesId,
     required this.selectedSeasonId,
@@ -990,9 +999,23 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
   final ValueChanged<String> onSelectSeason;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SeriesEpisodesSliver> createState() =>
+      _SeriesEpisodesSliverState();
+}
+
+class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
+  final FocusNode _firstEpisodeFocus = FocusNode(debugLabel: 'FirstEpisode');
+
+  @override
+  void dispose() {
+    _firstEpisodeFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final api = ref.watch(jellyfinApiProvider);
-    final seasonsAsync = ref.watch(seriesSeasonsProvider(seriesId));
+    final seasonsAsync = ref.watch(seriesSeasonsProvider(widget.seriesId));
     final downloads = ref.watch(downloadsProvider);
     if (api == null) return const SliverToBoxAdapter(child: SizedBox.shrink());
 
@@ -1005,7 +1028,7 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
       ),
       error: (err, _) => SliverToBoxAdapter(
         child: Padding(
-          padding: EdgeInsets.all(horizontalPadding),
+          padding: EdgeInsets.all(widget.horizontalPadding),
           child: Text('Error loading seasons: $err'),
         ),
       ),
@@ -1013,10 +1036,10 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
         if (seasons.isEmpty) {
           return const SliverToBoxAdapter(child: SizedBox.shrink());
         }
-        final activeSeasonId = selectedSeasonId ?? seasons.first.id;
+        final activeSeasonId = widget.selectedSeasonId ?? seasons.first.id;
         final episodesAsync = ref.watch(
           seasonEpisodesProvider((
-            seriesId: seriesId,
+            seriesId: widget.seriesId,
             seasonId: activeSeasonId,
           )),
         );
@@ -1024,26 +1047,39 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
         return SliverToBoxAdapter(
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              horizontalPadding,
+              widget.horizontalPadding,
               18,
-              horizontalPadding,
+              widget.horizontalPadding,
               0,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  height: 40,
+                  height: 44,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: seasons.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (context, index) {
                       final season = seasons[index];
-                      return ChoiceChip(
-                        label: Text(season.name),
-                        selected: season.id == activeSeasonId,
-                        onSelected: (_) => onSelectSeason(season.id),
+                      return Focus(
+                        skipTraversal: true,
+                        onKeyEvent: (node, event) {
+                          if (event is KeyDownEvent &&
+                              event.logicalKey == LogicalKeyboardKey.arrowDown) {
+                            if (_firstEpisodeFocus.canRequestFocus) {
+                              _firstEpisodeFocus.requestFocus();
+                              return KeyEventResult.handled;
+                            }
+                          }
+                          return KeyEventResult.ignored;
+                        },
+                        child: ChoiceChip(
+                          label: Text(season.name),
+                          selected: season.id == activeSeasonId,
+                          onSelected: (_) => widget.onSelectSeason(season.id),
+                        ),
                       );
                     },
                   ),
@@ -1068,6 +1104,7 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                         final isDl = downloads.isDownloaded(ep.id);
                         final dlPct = downloads.progressFor(ep.id);
                         return FocusableCard(
+                          focusNode: index == 0 ? _firstEpisodeFocus : null,
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => PlayerScreen(
@@ -1146,7 +1183,7 @@ class _SeriesEpisodesSliver extends ConsumerWidget {
                                     ],
                                   ),
                                 ),
-                                if (showDownload)
+                                if (widget.showDownload)
                                   IconButton(
                                     tooltip: isDl ? 'Downloaded' : 'Download',
                                     icon: dlPct != null

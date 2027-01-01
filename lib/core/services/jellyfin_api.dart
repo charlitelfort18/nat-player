@@ -646,8 +646,65 @@ class JellyfinApi {
         '&PlaySessionId=${Uri.encodeComponent(playSessionId)}'
         '&DeviceId=${Uri.encodeComponent(_deviceId)}'
         '&VideoCodec=h264&AudioCodec=aac'
-        '&MaxStreamingBitrate=20000000'
+        '&MaxStreamingBitrate=40000000'
         '&api_key=${Uri.encodeComponent(_accessToken ?? '')}';
+  }
+
+  /// Reads NAT Player's synced Seerr / Sonarr / Radarr preferences stored
+  /// privately on the user's own Jellyfin server via DisplayPreferences.
+  Future<Map<String, String>> getNatPlayerPrefs() async {
+    if ((_userId ?? '').isEmpty) return const {};
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '$_baseUrl/DisplayPreferences/natplayer',
+        queryParameters: {'userId': _userId, 'client': 'natplayer'},
+        options: Options(headers: _headers),
+      );
+      final raw = resp.data?['CustomPrefs'];
+      if (raw is Map) {
+        return raw.map((k, v) => MapEntry(k.toString(), (v ?? '').toString()));
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  /// Saves NAT Player's Seerr / Sonarr / Radarr preferences privately onto
+  /// the user's own Jellyfin server so iPhone, iPad, and Firestick stay synced.
+  Future<void> saveNatPlayerPrefs(Map<String, String> prefs) async {
+    if ((_userId ?? '').isEmpty) return;
+    try {
+      Map<String, dynamic> existing = {};
+      try {
+        final getResp = await _dio.get<Map<String, dynamic>>(
+          '$_baseUrl/DisplayPreferences/natplayer',
+          queryParameters: {'userId': _userId, 'client': 'natplayer'},
+          options: Options(headers: _headers),
+        );
+        existing = Map<String, dynamic>.from(getResp.data ?? const {});
+      } catch (_) {}
+
+      final mergedCustom = <String, String>{
+        if (existing['CustomPrefs'] is Map)
+          ...(existing['CustomPrefs'] as Map).map(
+            (k, v) => MapEntry(k.toString(), (v ?? '').toString()),
+          ),
+        ...prefs,
+      };
+
+      final body = <String, dynamic>{
+        ...existing,
+        'Id': existing['Id'] ?? 'natplayer',
+        'Client': 'natplayer',
+        'CustomPrefs': mergedCustom,
+      };
+
+      await _dio.post<void>(
+        '$_baseUrl/DisplayPreferences/natplayer',
+        queryParameters: {'userId': _userId, 'client': 'natplayer'},
+        data: body,
+        options: Options(headers: _headers),
+      );
+    } catch (_) {}
   }
 
   /// Direct URL for an external subtitle track (SRT / VTT) from Jellyfin.

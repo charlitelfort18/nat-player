@@ -22,6 +22,7 @@ class TvTextFormField extends StatefulWidget {
     this.obscureText = false,
     this.autofocus = false,
     this.validator,
+    this.onChanged,
     this.onFieldSubmitted,
     this.forceTvMode,
   });
@@ -33,6 +34,7 @@ class TvTextFormField extends StatefulWidget {
   final bool obscureText;
   final bool autofocus;
   final String? Function(String?)? validator;
+  final ValueChanged<String>? onChanged;
   final void Function(String)? onFieldSubmitted;
   final bool? forceTvMode;
 
@@ -109,6 +111,7 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
         obscureText: widget.obscureText,
         decoration: widget.decoration,
         validator: widget.validator,
+        onChanged: widget.onChanged,
         onFieldSubmitted: widget.onFieldSubmitted,
       );
     }
@@ -189,6 +192,7 @@ class _TvTextFormFieldState extends State<TvTextFormField> {
               ),
             ),
             validator: widget.validator,
+            onChanged: widget.onChanged,
             onTap: () {
               if (!_editing) _startEditing();
             },

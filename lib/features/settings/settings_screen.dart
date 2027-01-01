@@ -12,6 +12,7 @@ import '../../core/services/arr_api.dart';
 import '../../core/services/jellyfin_realtime.dart';
 import '../../core/services/seerr_api.dart';
 import '../../core/services/update_service.dart';
+import '../../widgets/tv_text_field.dart';
 import '../auth/profile_picker_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -378,6 +379,64 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 },
               ),
 
+            // Cross-Device Sync Card (syncs Seerr / Sonarr / Radarr via your Jellyfin server)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Sync Settings Across Devices',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Saving Seerr, Sonarr, or Radarr on your iPhone/iPad automatically stores them on your Jellyfin server so your Firestick pulls them automatically.',
+                      style: TextStyle(
+                        color: NatColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final ok = await ref
+                            .read(sessionProvider.notifier)
+                            .syncFromJellyfinServer();
+                        final updated = ref.read(sessionProvider).asData?.value;
+                        if (ok && updated != null) {
+                          _seerrUrlCtrl.text = updated.seerrUrl;
+                          _seerrApiKeyCtrl.text = updated.seerrApiKey;
+                          _sonarrUrlCtrl.text = updated.sonarrUrl;
+                          _sonarrApiKeyCtrl.text = updated.sonarrApiKey;
+                          _radarrUrlCtrl.text = updated.radarrUrl;
+                          _radarrApiKeyCtrl.text = updated.radarrApiKey;
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Synced Seerr, Sonarr & Radarr from your Jellyfin server!'
+                                    : 'No synced settings found on Jellyfin yet. Save them on iPhone/iPad first.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.cloud_sync_rounded, size: 18),
+                      label: const Text('Pull Settings from Jellyfin Server'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
             // Seerr Integration Card
             Card(
               child: Padding(
@@ -393,16 +452,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TvTextFormField(
                       controller: _seerrUrlCtrl,
+                      forceTvMode: config.forceTvMode,
+                      keyboardType: TextInputType.url,
                       decoration: const InputDecoration(
                         labelText: 'Seerr / Jellyseerr URL',
                         hintText: 'https://seerr.yourdomain.com',
                       ),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    TvTextFormField(
                       controller: _seerrApiKeyCtrl,
+                      forceTvMode: config.forceTvMode,
                       decoration: const InputDecoration(
                         labelText: 'Seerr API Key',
                       ),
@@ -439,31 +501,37 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TvTextFormField(
                       controller: _sonarrUrlCtrl,
+                      forceTvMode: config.forceTvMode,
+                      keyboardType: TextInputType.url,
                       decoration: const InputDecoration(
                         labelText: 'Sonarr URL',
                         hintText: 'https://sonarr.yourdomain.com',
                       ),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    TvTextFormField(
                       controller: _sonarrApiKeyCtrl,
+                      forceTvMode: config.forceTvMode,
                       decoration: const InputDecoration(
                         labelText: 'Sonarr API Key',
                       ),
                     ),
                     const SizedBox(height: 14),
-                    TextField(
+                    TvTextFormField(
                       controller: _radarrUrlCtrl,
+                      forceTvMode: config.forceTvMode,
+                      keyboardType: TextInputType.url,
                       decoration: const InputDecoration(
                         labelText: 'Radarr URL',
                         hintText: 'https://radarr.yourdomain.com',
                       ),
                     ),
                     const SizedBox(height: 10),
-                    TextField(
+                    TvTextFormField(
                       controller: _radarrApiKeyCtrl,
+                      forceTvMode: config.forceTvMode,
                       decoration: const InputDecoration(
                         labelText: 'Radarr API Key',
                       ),
