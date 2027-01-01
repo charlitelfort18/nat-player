@@ -39,7 +39,7 @@ jobs:
           flutter test
 
       - name: Build Release APK
-        run: flutter build apk --release --build-name=2.1.0 --build-number=${{ github.run_number }}
+        run: flutter build apk --release --build-name=2.2.0 --build-number=${{ github.run_number }}
 
       - name: Prepare APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk nat-player-firetv.apk
@@ -69,7 +69,7 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign --build-name=2.1.0 --build-number=${{ github.run_number }}
+        run: flutter build ios --release --no-codesign --build-name=2.2.0 --build-number=${{ github.run_number }}
 
       - name: Package unsigned IPA
         run: |
@@ -116,7 +116,7 @@ jobs:
           ref = os.environ["REF"]
           ref_name = os.environ["REF_NAME"]
 
-          version = "2.1.0"
+          version = "2.2.0"
           tag = ref_name if ref.startswith("refs/tags/") else f"v{version}+{run_num}"
           ipa_path = "dist/nat-player-ios-unsigned.ipa"
           ipa_size = os.path.getsize(ipa_path)

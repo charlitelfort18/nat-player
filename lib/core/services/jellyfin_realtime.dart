@@ -3,25 +3,52 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../models/server_config.dart';
 import '../providers/jellyfin_providers.dart';
 import '../providers/seerr_providers.dart';
 import '../providers/session_provider.dart';
+import 'app_logger.dart';
 import 'arr_api.dart';
 
-/// Connects to Jellyfin's native WebSocket (/socket) so library additions,
-/// deletions, and watch-progress updates refresh NAT Player in real time
-/// across iPhone, iPad, and Firestick.
-class JellyfinRealtimeService {
-  JellyfinRealtimeService(this._ref);
+/// Keeps NAT Player in sync with Jellyfin, Seerr, and Sonarr/Radarr via:
+/// 1. Native Jellyfin WebSocket (/socket) with auth header + SessionsStart
+/// 2. Automatic 30-second foreground refresh fallback (works even if reverse proxy blocks WS)
+/// 3. Instant refresh when returning to the app (AppLifecycleState.resumed)
+/// 4. Delayed multi-stage refresh (+3s, +8s, +16s) right after deleting or requesting media
+class JellyfinRealtimeService with WidgetsBindingObserver {
+  JellyfinRealtimeService(this._ref) {
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   final Ref _ref;
   WebSocket? _socket;
   Timer? _reconnectTimer;
   Timer? _keepAliveTimer;
+  Timer? _pollTimer;
+  final List<Timer> _burstTimers = [];
   ServerConfig? _activeConfig;
   bool _disposed = false;
+  bool _isForeground = true;
+  String? lastWsError;
+
+  bool get isWebSocketConnected => _socket != null;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_disposed) return;
+    if (state == AppLifecycleState.resumed) {
+      _isForeground = true;
+      refreshAll();
+      if (_socket == null && _activeConfig != null) {
+        _openSocket();
+      }
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _isForeground = false;
+    }
+  }
 
   void connect(ServerConfig? config) {
     if (_disposed) return;
@@ -31,11 +58,49 @@ class JellyfinRealtimeService {
     }
     if (_activeConfig?.jellyfinUrl == config.jellyfinUrl &&
         _activeConfig?.jellyfinAccessToken == config.jellyfinAccessToken &&
-        _socket != null) {
+        _pollTimer != null) {
       return;
     }
     _activeConfig = config;
     _openSocket();
+    _startForegroundPolling();
+  }
+
+  void _startForegroundPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_disposed || !_isForeground || _activeConfig == null) return;
+      refreshAll();
+    });
+  }
+
+  /// Invalidates all Jellyfin, Seerr, and *Arr providers so visible screens update cleanly.
+  void refreshAll() {
+    if (_disposed) return;
+    _ref.invalidate(homeFeedProvider);
+    _ref.invalidate(librariesProvider);
+    _ref.invalidate(libraryItemsProvider);
+    _ref.invalidate(seerrDiscoverProvider);
+    _ref.invalidate(seerrRequestsProvider);
+    _ref.invalidate(arrDiskSpaceProvider);
+    _ref.invalidate(arrQueueProvider);
+  }
+
+  /// Schedules staged refreshes (+3s, +8s, +16s) after a delete or request,
+  /// giving Jellyfin time to finish its library scan and push updates to the UI.
+  void schedulePostMutationRefresh() {
+    for (final t in _burstTimers) {
+      t.cancel();
+    }
+    _burstTimers.clear();
+    refreshAll();
+    for (final secs in const [3, 8, 16]) {
+      _burstTimers.add(
+        Timer(Duration(seconds: secs), () {
+          if (!_disposed) refreshAll();
+        }),
+      );
+    }
   }
 
   Future<void> _openSocket() async {
@@ -52,14 +117,25 @@ class JellyfinRealtimeService {
         '&deviceId=${Uri.encodeComponent(config.deviceId)}';
 
     try {
-      final ws = await WebSocket.connect(uri).timeout(
-        const Duration(seconds: 10),
-      );
+      final ws = await WebSocket.connect(
+        uri,
+        headers: {
+          'Authorization':
+              'MediaBrowser Client="NAT Player", Device="Mobile/TV", DeviceId="${config.deviceId}", Version="2.2.0", Token="${config.jellyfinAccessToken}"',
+        },
+      ).timeout(const Duration(seconds: 10));
       if (_disposed) {
         await ws.close();
         return;
       }
       _socket = ws;
+      lastWsError = null;
+      AppLogger.instance.log('WS', 'Connected to Jellyfin WebSocket');
+
+      // Subscribe to Jellyfin session/library events
+      try {
+        ws.add(jsonEncode({'MessageType': 'SessionsStart', 'Data': '0,1500'}));
+      } catch (_) {}
 
       _keepAliveTimer?.cancel();
       _keepAliveTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -70,11 +146,20 @@ class JellyfinRealtimeService {
 
       ws.listen(
         _handleMessage,
-        onError: (_) => _scheduleReconnect(),
-        onDone: _scheduleReconnect,
+        onError: (Object err) {
+          lastWsError = '$err';
+          AppLogger.instance.log('WS', 'WebSocket stream error: $err');
+          _scheduleReconnect();
+        },
+        onDone: () {
+          AppLogger.instance.log('WS', 'WebSocket closed; scheduling reconnect');
+          _scheduleReconnect();
+        },
         cancelOnError: true,
       );
-    } catch (_) {
+    } catch (e) {
+      lastWsError = '$e';
+      AppLogger.instance.log('WS', 'WebSocket connect failed (using 30s fallback): $e');
       _scheduleReconnect();
     }
   }
@@ -93,14 +178,9 @@ class JellyfinRealtimeService {
 
       if (type == 'LibraryChanged' ||
           type == 'UserDataChanged' ||
-          type == 'RefreshProgress') {
-        _ref.invalidate(homeFeedProvider);
-        _ref.invalidate(librariesProvider);
-        _ref.invalidate(libraryItemsProvider);
-        _ref.invalidate(seerrDiscoverProvider);
-        _ref.invalidate(seerrRequestsProvider);
-        _ref.invalidate(arrDiskSpaceProvider);
-        _ref.invalidate(arrQueueProvider);
+          type == 'RefreshProgress' ||
+          type == 'ScheduledTaskEnded') {
+        refreshAll();
       }
     } catch (_) {}
   }
@@ -109,7 +189,7 @@ class JellyfinRealtimeService {
     _cleanupSocket();
     if (_disposed || _activeConfig == null) return;
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(const Duration(seconds: 8), _openSocket);
+    _reconnectTimer = Timer(const Duration(seconds: 10), _openSocket);
   }
 
   void _cleanupSocket() {
@@ -124,11 +204,18 @@ class JellyfinRealtimeService {
   void disconnect() {
     _activeConfig = null;
     _reconnectTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    for (final t in _burstTimers) {
+      t.cancel();
+    }
+    _burstTimers.clear();
     _cleanupSocket();
   }
 
   void dispose() {
     _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
     disconnect();
   }
 }

@@ -7,7 +7,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/app_logger.dart';
 import '../../core/services/arr_api.dart';
+import '../../core/services/jellyfin_realtime.dart';
 import '../../core/services/seerr_api.dart';
 import '../../core/services/update_service.dart';
 import '../auth/profile_picker_screen.dart';
@@ -536,6 +538,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            const _ConnectionDiagnosticsCard(),
           ],
 
           const SizedBox(height: 16),
@@ -661,6 +665,175 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             label: const Text('Sign Out & Switch Server'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ConnectionDiagnosticsCard extends ConsumerStatefulWidget {
+  const _ConnectionDiagnosticsCard();
+
+  @override
+  ConsumerState<_ConnectionDiagnosticsCard> createState() =>
+      _ConnectionDiagnosticsCardState();
+}
+
+class _ConnectionDiagnosticsCardState
+    extends ConsumerState<_ConnectionDiagnosticsCard> {
+  bool _running = false;
+  final Map<String, String> _results = {};
+
+  Future<void> _runHealthCheck() async {
+    setState(() {
+      _running = true;
+      _results.clear();
+    });
+    final config = ref.read(sessionProvider).asData?.value;
+    final jfApi = ref.read(jellyfinApiProvider);
+    final seerrApi = ref.read(seerrApiProvider);
+    final arrApi = ref.read(arrApiProvider);
+    final realtime = ref.read(jellyfinRealtimeProvider);
+
+    // 1. Jellyfin API
+    if (jfApi == null) {
+      _results['Jellyfin'] = 'Not connected';
+    } else {
+      try {
+        final libs = await jfApi.getLibraries();
+        _results['Jellyfin'] = 'OK (${libs.length} libraries)';
+        AppLogger.instance.log('CHECK', 'Jellyfin OK (${libs.length} libs)');
+      } catch (e) {
+        _results['Jellyfin'] = 'ERROR: $e';
+        AppLogger.instance.log('CHECK', 'Jellyfin ERROR: $e');
+      }
+    }
+
+    // 2. WebSocket / Auto-Sync
+    _results['Real-Time Sync'] = realtime.isWebSocketConnected
+        ? 'OK (WebSocket live + 30s backup)'
+        : 'Fallback active (30s auto-refresh)${realtime.lastWsError != null ? ' — WS: ${realtime.lastWsError}' : ''}';
+
+    // 3. Seerr
+    if (seerrApi == null) {
+      _results['Seerr'] = 'Not configured';
+    } else {
+      final ok = await seerrApi.testConnection();
+      _results['Seerr'] = ok ? 'OK (Connected)' : 'ERROR: Check URL / API Key';
+      AppLogger.instance.log('CHECK', 'Seerr: ${_results['Seerr']}');
+    }
+
+    // 4. Sonarr & Radarr
+    if (arrApi == null || config == null) {
+      _results['Sonarr / Radarr'] = 'Not configured';
+    } else {
+      try {
+        final q = await arrApi.getCombinedQueue();
+        final disk = await arrApi.getDiskSpace();
+        _results['Sonarr / Radarr'] =
+            'OK (${q.length} active download(s)${disk != null ? ' · ${disk.freeGb.toStringAsFixed(0)} GB free' : ''})';
+        AppLogger.instance.log('CHECK', 'Arr: ${_results['Sonarr / Radarr']}');
+      } catch (e) {
+        _results['Sonarr / Radarr'] = 'ERROR: $e';
+        AppLogger.instance.log('CHECK', 'Arr ERROR: $e');
+      }
+    }
+
+    if (mounted) setState(() => _running = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final logs = AppLogger.instance.entries;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.health_and_safety_outlined, color: NatColors.success),
+                SizedBox(width: 10),
+                Text(
+                  'Connection Health & Logs',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (_results.isNotEmpty) ...[
+              ..._results.entries.map((e) {
+                final isErr = e.value.startsWith('ERROR');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        isErr
+                            ? Icons.cancel_rounded
+                            : Icons.check_circle_rounded,
+                        size: 16,
+                        color: isErr ? NatColors.danger : NatColors.success,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${e.key}: ${e.value}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 10),
+            ],
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _running ? null : _runHealthCheck,
+                  icon: _running
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check_rounded, size: 18),
+                  label: const Text('Test All Connections'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    ref.read(jellyfinRealtimeProvider).refreshAll();
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Library refreshed!')),
+                    );
+                  },
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Refresh Library Now'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: AppLogger.instance.dump()),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Copied diagnostic logs (tokens automatically hidden)!',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: Text('Copy Logs (${logs.length})'),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

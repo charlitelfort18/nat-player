@@ -275,7 +275,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   }
 }
 
-class _GenreGrid extends ConsumerWidget {
+class _GenreGrid extends ConsumerStatefulWidget {
   const _GenreGrid({
     required this.genreId,
     required this.mediaType,
@@ -289,39 +289,139 @@ class _GenreGrid extends ConsumerWidget {
   final bool? forceTvMode;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final itemsAsync = ref.watch(
-      seerrGenreProvider((mediaType: mediaType, genreId: genreId)),
-    );
-    final cols = DeviceLayout.gridColumns(context, forceTvMode: forceTvMode);
+  ConsumerState<_GenreGrid> createState() => _GenreGridState();
+}
 
-    return itemsAsync.when(
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, _) => Center(child: Text('Error loading genre: $e')),
-      data: (items) {
-        if (items.isEmpty) {
-          return const Center(
-            child: Text(
-              'No titles found for this genre.',
-              style: TextStyle(color: NatColors.textSecondary),
-            ),
-          );
+class _GenreGridState extends ConsumerState<_GenreGrid> {
+  final _scrollCtrl = ScrollController();
+  final List<SeerrMediaItem> _items = [];
+  int _page = 1;
+  bool _loading = true;
+  bool _loadingMore = false;
+  bool _hasMore = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _loadInitial();
+  }
+
+  @override
+  void didUpdateWidget(covariant _GenreGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.genreId != widget.genreId ||
+        oldWidget.mediaType != widget.mediaType) {
+      _loadInitial();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >=
+            _scrollCtrl.position.maxScrollExtent - 320 &&
+        !_loadingMore &&
+        _hasMore) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadInitial() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+      _page = 1;
+      _hasMore = true;
+      _items.clear();
+    });
+    final api = ref.read(seerrApiProvider);
+    if (api == null) return;
+    try {
+      final batch = await api.getByGenre(
+        mediaType: widget.mediaType,
+        genreId: widget.genreId,
+        page: 1,
+      );
+      if (!mounted) return;
+      setState(() {
+        _items.addAll(batch);
+        _loading = false;
+        _hasMore = batch.length >= 15;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final api = ref.read(seerrApiProvider);
+    if (api == null) return;
+    setState(() => _loadingMore = true);
+    try {
+      final nextPage = _page + 1;
+      final batch = await api.getByGenre(
+        mediaType: widget.mediaType,
+        genreId: widget.genreId,
+        page: nextPage,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page = nextPage;
+        _items.addAll(batch);
+        _loadingMore = false;
+        _hasMore = batch.length >= 15;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cols = DeviceLayout.gridColumns(
+      context,
+      forceTvMode: widget.forceTvMode,
+    );
+
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) return Center(child: Text('Error loading genre: $_error'));
+    if (_items.isEmpty) {
+      return const Center(
+        child: Text(
+          'No titles found for this genre.',
+          style: TextStyle(color: NatColors.textSecondary),
+        ),
+      );
+    }
+
+    return GridView.builder(
+      controller: _scrollCtrl,
+      padding: EdgeInsets.all(widget.pad),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: cols,
+        childAspectRatio: 0.54,
+        crossAxisSpacing: 14,
+        mainAxisSpacing: 16,
+      ),
+      itemCount: _items.length + (_loadingMore ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index >= _items.length) {
+          return const Center(child: CircularProgressIndicator());
         }
-        return GridView.builder(
-          padding: EdgeInsets.all(pad),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            childAspectRatio: 0.54,
-            crossAxisSpacing: 14,
-            mainAxisSpacing: 16,
-          ),
-          itemCount: items.length,
-          itemBuilder: (context, index) {
-            final item = items[index];
-            return LayoutBuilder(
-              builder: (ctx, c) => _buildSeerrCard(ctx, item, c.maxWidth),
-            );
-          },
+        final item = _items[index];
+        return LayoutBuilder(
+          builder: (ctx, c) => _buildSeerrCard(ctx, item, c.maxWidth),
         );
       },
     );

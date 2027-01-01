@@ -4,9 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/providers/session_provider.dart';
+import '../core/services/arr_api.dart';
 import '../core/services/jellyfin_realtime.dart';
 import '../features/auth/profile_picker_screen.dart';
 import '../features/discover/discover_screen.dart';
+import '../features/discover/requests_screen.dart';
 import '../features/downloads/downloads_screen.dart';
 import '../features/home/home_screen.dart';
 import '../features/library/library_screen.dart';
@@ -27,15 +29,16 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(jellyfinRealtimeProvider);
+    final realtime = ref.watch(jellyfinRealtimeProvider);
     final config = ref.watch(sessionProvider).asData?.value;
+    final queueCount = ref.watch(arrQueueProvider).asData?.value.length ?? 0;
     final ff = DeviceLayout.formFactor(
       context,
       forceTvMode: config?.forceTvMode,
     );
     final isTv = ff == DeviceFormFactor.tv;
     final isIpadLandscape = ff == DeviceFormFactor.tabletLandscape;
-    final showDownloads = !isTv && (Platform.isIOS || !Platform.isAndroid || ff != DeviceFormFactor.tv);
+    final showDownloads = !isTv && (Platform.isIOS || !Platform.isAndroid);
 
     final pages = <Widget>[
       HomeScreen(
@@ -43,7 +46,9 @@ class _AppShellState extends ConsumerState<AppShell> {
         onOpenSearch: () => setState(() => _index = 3),
         onOpenProfileSwitcher: () => _openProfilePicker(context),
       ),
-      DiscoverScreen(onOpenSettings: () => setState(() => _index = showDownloads ? 5 : 4)),
+      DiscoverScreen(
+        onOpenSettings: () => setState(() => _index = showDownloads ? 5 : 4),
+      ),
       const LibraryScreen(),
       const SearchScreen(),
       if (showDownloads) const DownloadsScreen(),
@@ -52,7 +57,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     final safeIndex = _index.clamp(0, pages.length - 1);
 
-    // 1. Firestick / TV 10-foot NavigationRail
+    // 1. Firestick / TV 10-foot NavigationRail (with direct Requests shortcut)
     if (isTv) {
       return Scaffold(
         body: Row(
@@ -66,6 +71,32 @@ class _AppShellState extends ConsumerState<AppShell> {
                 child: _NatBrandMark(
                   username: config?.jellyfinUsername ?? 'U',
                   onProfileTap: () => _openProfilePicker(context),
+                ),
+              ),
+              trailing: Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'My Requests',
+                      icon: Badge(
+                        isLabelVisible: queueCount > 0,
+                        label: Text('$queueCount'),
+                        child: const Icon(Icons.inbox_rounded),
+                      ),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const RequestsScreen(),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh Library',
+                      icon: const Icon(Icons.refresh_rounded),
+                      onPressed: realtime.refreshAll,
+                    ),
+                  ],
                 ),
               ),
               destinations: const [
@@ -105,7 +136,7 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     }
 
-    // 2. iPad Landscape: Netflix-style sleek top navigation bar
+    // 2. iPad Landscape: Netflix-style sleek top navigation bar with direct Requests & Refresh
     if (isIpadLandscape) {
       final navItems = [
         (0, 'Home'),
@@ -157,7 +188,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                         letterSpacing: -0.3,
                       ),
                     ),
-                    const SizedBox(width: 28),
+                    const SizedBox(width: 24),
                     Expanded(
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -195,7 +226,34 @@ class _AppShellState extends ConsumerState<AppShell> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    if (config?.isSeerrConfigured ?? false)
+                      TextButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const RequestsScreen(),
+                          ),
+                        ),
+                        icon: Badge(
+                          isLabelVisible: queueCount > 0,
+                          label: Text('$queueCount'),
+                          child: const Icon(Icons.inbox_rounded, size: 18),
+                        ),
+                        label: const Text('Requests'),
+                      ),
+                    IconButton(
+                      tooltip: 'Refresh Library',
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                      onPressed: () {
+                        realtime.refreshAll();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Refreshing library...'),
+                            duration: Duration(seconds: 1),
+                          ),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 6),
                     InkWell(
                       onTap: () => _openProfilePicker(context),
                       borderRadius: BorderRadius.circular(8),
@@ -247,9 +305,13 @@ class _AppShellState extends ConsumerState<AppShell> {
             selectedIcon: Icon(Icons.home_rounded),
             label: 'Home',
           ),
-          const NavigationDestination(
-            icon: Icon(Icons.local_fire_department_outlined),
-            selectedIcon: Icon(Icons.local_fire_department_rounded),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: queueCount > 0,
+              label: Text('$queueCount'),
+              child: const Icon(Icons.local_fire_department_outlined),
+            ),
+            selectedIcon: const Icon(Icons.local_fire_department_rounded),
             label: 'New & Hot',
           ),
           const NavigationDestination(

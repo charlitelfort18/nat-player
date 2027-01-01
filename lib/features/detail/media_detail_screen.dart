@@ -13,6 +13,7 @@ import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/services/arr_api.dart';
 import '../../core/services/download_service.dart';
+import '../../core/services/jellyfin_realtime.dart';
 import '../../widgets/focusable_card.dart';
 import '../../widgets/media_poster_card.dart';
 import '../../widgets/media_row.dart';
@@ -903,13 +904,10 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
         shouldPop = ok;
       }
 
-      // Immediately trigger Jellyfin library scan & refresh local providers
+      // Immediately trigger Jellyfin library scan & staged UI refreshes (+3s, +8s, +16s)
       await jfApi?.triggerLibraryRefresh();
-      ref.invalidate(homeFeedProvider);
-      ref.invalidate(librariesProvider);
+      ref.read(jellyfinRealtimeProvider).schedulePostMutationRefresh();
       ref.invalidate(seriesSeasonsProvider(item.id));
-      ref.invalidate(arrDiskSpaceProvider);
-      ref.invalidate(seerrDiscoverProvider);
 
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
