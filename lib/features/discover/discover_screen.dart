@@ -13,10 +13,16 @@ import 'requests_screen.dart';
 import 'seerr_detail_screen.dart';
 
 class _GenreDef {
-  const _GenreDef(this.label, this.movieId, this.tvId);
+  const _GenreDef(
+    this.label,
+    this.movieId,
+    this.tvId, {
+    this.isTrending = false,
+  });
   final String label;
   final int movieId;
   final int tvId;
+  final bool isTrending;
 }
 
 class DiscoverScreen extends ConsumerStatefulWidget {
@@ -30,6 +36,7 @@ class DiscoverScreen extends ConsumerStatefulWidget {
 
 class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
   static const _genres = <_GenreDef>[
+    _GenreDef('Trending', -1, -1, isTrending: true),
     _GenreDef('Action', 28, 10759),
     _GenreDef('Comedy', 35, 35),
     _GenreDef('Drama', 18, 18),
@@ -44,6 +51,7 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
 
   _GenreDef? _selectedGenre;
   String _genreMediaType = 'movie'; // 'movie' or 'tv'
+  String _trendingMediaType = 'all'; // 'all', 'movie', or 'tv'
 
   @override
   Widget build(BuildContext context) {
@@ -154,15 +162,27 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
               padding: EdgeInsets.fromLTRB(pad, 6, pad, 6),
               child: Row(
                 children: [
-                  SegmentedButton<String>(
-                    segments: const [
-                      ButtonSegment(value: 'movie', label: Text('Movies')),
-                      ButtonSegment(value: 'tv', label: Text('TV Shows')),
-                    ],
-                    selected: {_genreMediaType},
-                    onSelectionChanged: (s) =>
-                        setState(() => _genreMediaType = s.first),
-                  ),
+                  if (_selectedGenre!.isTrending)
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'all', label: Text('All')),
+                        ButtonSegment(value: 'movie', label: Text('Movies')),
+                        ButtonSegment(value: 'tv', label: Text('TV Shows')),
+                      ],
+                      selected: {_trendingMediaType},
+                      onSelectionChanged: (s) =>
+                          setState(() => _trendingMediaType = s.first),
+                    )
+                  else
+                    SegmentedButton<String>(
+                      segments: const [
+                        ButtonSegment(value: 'movie', label: Text('Movies')),
+                        ButtonSegment(value: 'tv', label: Text('TV Shows')),
+                      ],
+                      selected: {_genreMediaType},
+                      onSelectionChanged: (s) =>
+                          setState(() => _genreMediaType = s.first),
+                    ),
                 ],
               ),
             ),
@@ -171,7 +191,10 @@ class _DiscoverScreenState extends ConsumerState<DiscoverScreen> {
                 genreId: _genreMediaType == 'tv'
                     ? _selectedGenre!.tvId
                     : _selectedGenre!.movieId,
-                mediaType: _genreMediaType,
+                mediaType: _selectedGenre!.isTrending
+                    ? _trendingMediaType
+                    : _genreMediaType,
+                isTrending: _selectedGenre!.isTrending,
                 pad: pad,
                 forceTvMode: config?.forceTvMode,
               ),
@@ -280,11 +303,13 @@ class _GenreGrid extends ConsumerStatefulWidget {
     required this.genreId,
     required this.mediaType,
     required this.pad,
+    this.isTrending = false,
     this.forceTvMode,
   });
 
   final int genreId;
   final String mediaType;
+  final bool isTrending;
   final double pad;
   final bool? forceTvMode;
 
@@ -312,7 +337,8 @@ class _GenreGridState extends ConsumerState<_GenreGrid> {
   void didUpdateWidget(covariant _GenreGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.genreId != widget.genreId ||
-        oldWidget.mediaType != widget.mediaType) {
+        oldWidget.mediaType != widget.mediaType ||
+        oldWidget.isTrending != widget.isTrending) {
       _loadInitial();
     }
   }
@@ -332,6 +358,26 @@ class _GenreGridState extends ConsumerState<_GenreGrid> {
     }
   }
 
+  Future<List<SeerrMediaItem>> _fetchPage(int page) async {
+    final api = ref.read(seerrApiProvider);
+    if (api == null) return const [];
+    if (widget.isTrending) {
+      switch (widget.mediaType) {
+        case 'movie':
+          return api.getDiscoverMovies(page: page);
+        case 'tv':
+          return api.getDiscoverTv(page: page);
+        default:
+          return api.getTrending(page: page);
+      }
+    }
+    return api.getByGenre(
+      mediaType: widget.mediaType,
+      genreId: widget.genreId,
+      page: page,
+    );
+  }
+
   Future<void> _loadInitial() async {
     setState(() {
       _loading = true;
@@ -340,14 +386,9 @@ class _GenreGridState extends ConsumerState<_GenreGrid> {
       _hasMore = true;
       _items.clear();
     });
-    final api = ref.read(seerrApiProvider);
-    if (api == null) return;
+    if (ref.read(seerrApiProvider) == null) return;
     try {
-      final batch = await api.getByGenre(
-        mediaType: widget.mediaType,
-        genreId: widget.genreId,
-        page: 1,
-      );
+      final batch = await _fetchPage(1);
       if (!mounted) return;
       setState(() {
         _items.addAll(batch);
@@ -365,16 +406,11 @@ class _GenreGridState extends ConsumerState<_GenreGrid> {
   }
 
   Future<void> _loadMore() async {
-    final api = ref.read(seerrApiProvider);
-    if (api == null) return;
+    if (ref.read(seerrApiProvider) == null) return;
     setState(() => _loadingMore = true);
     try {
       final nextPage = _page + 1;
-      final batch = await api.getByGenre(
-        mediaType: widget.mediaType,
-        genreId: widget.genreId,
-        page: nextPage,
-      );
+      final batch = await _fetchPage(nextPage);
       if (!mounted) return;
       setState(() {
         _page = nextPage;
