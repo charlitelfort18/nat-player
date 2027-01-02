@@ -38,8 +38,24 @@ jobs:
           flutter analyze
           flutter test
 
+      - name: Configure persistent Android release keystore
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > android/app/natplayer-release.jks
+          cat <<EOF > android/key.properties
+          storePassword=$STORE_PASS
+          keyPassword=$KEY_PASS
+          keyAlias=$KEY_ALIAS
+          storeFile=natplayer-release.jks
+          EOF
+
       - name: Build Release APK
-        run: flutter build apk --release --build-name=2.4.0 --build-number=${{ github.run_number }}
+        run: flutter build apk --release --build-name=2.4.1 --build-number=${{ github.run_number }}
 
       - name: Prepare APK artifact
         run: cp build/app/outputs/flutter-apk/app-release.apk nat-player-firetv.apk
@@ -69,7 +85,7 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign --build-name=2.4.0 --build-number=${{ github.run_number }}
+        run: flutter build ios --release --no-codesign --build-name=2.4.1 --build-number=${{ github.run_number }}
 
       - name: Package unsigned IPA
         run: |
@@ -120,7 +136,7 @@ jobs:
           ref = os.environ["REF"]
           ref_name = os.environ["REF_NAME"]
 
-          version = "2.4.0"
+          version = "2.4.1"
           tag = ref_name if ref.startswith("refs/tags/") else f"v{version}+{run_num}"
           with open("dist/release_tag.txt", "w") as f:
               f.write(tag)

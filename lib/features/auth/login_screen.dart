@@ -1,11 +1,14 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../app/theme.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/services/jellyfin_api.dart';
+import '../../core/services/tv_qr_login_server.dart';
 import '../../widgets/tv_text_field.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
@@ -23,6 +26,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _seerrUrlCtrl = TextEditingController();
   final _seerrApiKeyCtrl = TextEditingController();
 
+  final _qrServer = TvQrLoginServer();
+  String? _qrLoginUrl;
+
   bool _loading = false;
   bool _showAdvancedSeerr = false;
   String? _error;
@@ -33,8 +39,71 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Timer? _qcTimer;
 
   @override
+  void initState() {
+    super.initState();
+    _initRememberedUrlsAndQr();
+  }
+
+  Future<void> _initRememberedUrlsAndQr() async {
+    final storage = ref.read(storageServiceProvider);
+    final last = await storage.loadLastServerUrls();
+    if (!mounted) return;
+    if (_jellyfinUrlCtrl.text.isEmpty && last.jellyfinUrl.isNotEmpty) {
+      _jellyfinUrlCtrl.text = last.jellyfinUrl;
+    }
+    if (_seerrUrlCtrl.text.isEmpty && last.seerrUrl.isNotEmpty) {
+      _seerrUrlCtrl.text = last.seerrUrl;
+    }
+
+    // Start local Wi-Fi QR Phone Sign-In server on Android / Fire TV
+    if (Platform.isAndroid) {
+      final url = await _qrServer.start(
+        initialJellyfinUrl: _jellyfinUrlCtrl.text.trim(),
+        initialSeerrUrl: _seerrUrlCtrl.text.trim(),
+        onSubmit: ({
+          required String jellyfinUrl,
+          required String username,
+          required String password,
+          required String seerrUrl,
+        }) async {
+          if (!mounted) return 'Login screen closed.';
+          setState(() {
+            _jellyfinUrlCtrl.text = jellyfinUrl;
+            _usernameCtrl.text = username;
+            _passwordCtrl.text = password;
+            _seerrUrlCtrl.text = seerrUrl;
+            _loading = true;
+            _error = null;
+          });
+          try {
+            await ref.read(sessionProvider.notifier).loginWithCredentials(
+                  jellyfinUrl: jellyfinUrl,
+                  username: username,
+                  password: password,
+                  seerrUrl: seerrUrl,
+                );
+            return null;
+          } catch (e) {
+            if (mounted) {
+              setState(() {
+                _loading = false;
+                _error = 'Sign in failed: $e';
+              });
+            }
+            return 'Sign in failed: $e';
+          }
+        },
+      );
+      if (mounted && url != null) {
+        setState(() => _qrLoginUrl = url);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _qcTimer?.cancel();
+    unawaited(_qrServer.stop());
     _jellyfinUrlCtrl.dispose();
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
@@ -151,9 +220,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           width: compact ? 38 : 44,
           height: compact ? 38 : 44,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [NatColors.accent, NatColors.seerrPurple],
-            ),
+            color: NatColors.netflixRed,
             borderRadius: BorderRadius.circular(11),
           ),
           child: Icon(
@@ -286,6 +353,69 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     );
   }
 
+  Widget _buildQrPhoneSignInCard() {
+    if (_qrLoginUrl == null) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: NatColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: NatColors.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: QrImageView(
+              data: _qrLoginUrl!,
+              size: 104,
+              backgroundColor: Colors.white,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Fastest Way: Scan with iPhone',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14,
+                    color: NatColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Point your iPhone camera at this QR code to paste/autofill your Jellyfin login without typing on the TV remote.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: NatColors.textSecondary,
+                    height: 1.3,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _qrLoginUrl!,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Colors.white70,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildQuickConnectCard() {
     if (_qcCode == null) return const SizedBox.shrink();
     return Container(
@@ -366,6 +496,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final useTwoColumnTvLayout = size.width >= 740 && size.height < 720;
 
     return Scaffold(
+      backgroundColor: NatColors.background,
       body: SafeArea(
         child: FocusTraversalGroup(
           policy: ReadingOrderTraversalPolicy(),
@@ -377,7 +508,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: useTwoColumnTvLayout ? 880 : 480,
+                  maxWidth: useTwoColumnTvLayout ? 900 : 480,
                 ),
                 child: Card(
                   child: Padding(
@@ -411,8 +542,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                                         crossAxisAlignment:
                                             CrossAxisAlignment.stretch,
                                         children: [
-                                          _buildSeerrFields(dense: true),
-                                          const SizedBox(height: 12),
+                                          _buildQrPhoneSignInCard(),
                                           _buildQuickConnectButton(),
                                           _buildQuickConnectCard(),
                                           _buildErrorBanner(),
