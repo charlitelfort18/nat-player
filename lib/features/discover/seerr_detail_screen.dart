@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/device_layout.dart';
 import '../../app/theme.dart';
 import '../../core/models/seerr_models.dart';
+import '../../core/providers/jellyfin_providers.dart';
 import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../widgets/focusable_card.dart';
 import '../detail/media_detail_screen.dart';
 import 'discover_screen.dart';
 
@@ -131,6 +133,20 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
             ? item.jellyfinMediaId
             : _liveJellyfinId;
     final canPlayInJellyfin = effectiveJellyfinId != null;
+
+    // Cross-check live Jellyfin seasons so deleted seasons (e.g. removed from
+    // Sonarr/Jellyfin) don't falsely display Seerr's stale "Available" badge.
+    Set<int>? liveAvailableSeasons;
+    if (canPlayInJellyfin && item.isTv) {
+      final jfSeasons =
+          ref.watch(seriesSeasonsProvider(effectiveJellyfinId)).asData?.value;
+      if (jfSeasons != null) {
+        liveAvailableSeasons = jfSeasons
+            .where((s) => !s.isMissing && s.indexNumber != null)
+            .map((s) => s.indexNumber!)
+            .toSet();
+      }
+    }
 
     final activePreviewSeason = _previewSeasonNumber ??
         (detail != null && detail.seasons.isNotEmpty
@@ -373,7 +389,7 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                       detail.seasons.isNotEmpty) ...[
                     const SizedBox(height: 22),
                     const Text(
-                      'Select Seasons to Request (or Tap to Preview Episodes)',
+                      'Select Seasons to Request (Press Down to Preview Episodes)',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
@@ -384,28 +400,48 @@ class _SeerrDetailScreenState extends ConsumerState<SeerrDetailScreen> {
                       spacing: 10,
                       runSpacing: 10,
                       children: detail.seasons.map((season) {
+                        // Override Seerr's stale "Available" badge when live
+                        // Jellyfin confirms that season has no files on disk.
+                        final effectiveStatus = (liveAvailableSeasons != null &&
+                                (season.status == SeerrMediaStatus.available ||
+                                    season.status ==
+                                        SeerrMediaStatus.partiallyAvailable))
+                            ? (liveAvailableSeasons.contains(season.seasonNumber)
+                                ? SeerrMediaStatus.available
+                                : SeerrMediaStatus.unknown)
+                            : season.status;
                         final alreadyHandled =
-                            season.status != SeerrMediaStatus.unknown;
+                            effectiveStatus != SeerrMediaStatus.unknown;
                         final selected =
                             _selectedSeasons.contains(season.seasonNumber);
-                        // Never disable seasons even if Seerr's cache still says
-                        // "Available" — allows re-downloading deleted seasons!
-                        return FilterChip(
-                          label: Text(
-                            'Season ${season.seasonNumber} (${season.episodeCount} ep)'
-                            '${alreadyHandled ? ' · ${season.status.label}' : ''}',
-                          ),
-                          selected: selected,
-                          onSelected: (isSel) {
-                            setState(() {
-                              _previewSeasonNumber = season.seasonNumber;
-                              if (isSel) {
-                                _selectedSeasons.add(season.seasonNumber);
-                              } else {
-                                _selectedSeasons.remove(season.seasonNumber);
-                              }
-                            });
+                        return Focus(
+                          skipTraversal: true,
+                          onFocusChange: (focused) {
+                            if (focused &&
+                                _previewSeasonNumber != season.seasonNumber) {
+                              setState(
+                                () =>
+                                    _previewSeasonNumber = season.seasonNumber,
+                              );
+                            }
                           },
+                          child: FilterChip(
+                            label: Text(
+                              'Season ${season.seasonNumber} (${season.episodeCount} ep)'
+                              '${alreadyHandled ? ' · ${effectiveStatus.label}' : ''}',
+                            ),
+                            selected: selected,
+                            onSelected: (isSel) {
+                              setState(() {
+                                _previewSeasonNumber = season.seasonNumber;
+                                if (isSel) {
+                                  _selectedSeasons.add(season.seasonNumber);
+                                } else {
+                                  _selectedSeasons.remove(season.seasonNumber);
+                                }
+                              });
+                            },
+                          ),
                         );
                       }).toList(),
                     ),
@@ -437,6 +473,64 @@ class _SeerrSeasonEpisodesPreview extends ConsumerWidget {
 
   final int tmdbId;
   final int seasonNumber;
+
+  void _showEpisodeSummaryDialog(BuildContext context, SeerrEpisode ep) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: NatColors.surfaceElevated,
+        title: Text('${ep.code} · ${ep.name}'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (ep.stillUrl != null) ...[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: CachedNetworkImage(
+                      imageUrl: ep.stillUrl!,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (ep.airDate != null && ep.airDate!.isNotEmpty) ...[
+                Text(
+                  'Aired ${ep.airDate!}',
+                  style: const TextStyle(
+                    color: NatColors.textSecondary,
+                    fontSize: 12,
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Text(
+                (ep.overview != null && ep.overview!.isNotEmpty)
+                    ? ep.overview!
+                    : 'No episode summary available yet.',
+                style: const TextStyle(
+                  color: Color(0xFFD5DCEB),
+                  fontSize: 14,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -471,81 +565,88 @@ class _SeerrSeasonEpisodesPreview extends ConsumerWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final ep = episodes[index];
-                return Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: NatColors.surface,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: NatColors.border),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
-                        child: SizedBox(
-                          width: 132,
-                          height: 76,
-                          child: ep.stillUrl != null
-                              ? CachedNetworkImage(
-                                  imageUrl: ep.stillUrl!,
-                                  fit: BoxFit.cover,
-                                  placeholder: (_, _) =>
-                                      Container(color: NatColors.surfaceElevated),
-                                  errorWidget: (_, _, _) => Container(
+                // Wrapped in FocusableCard so Fire TV D-pad Down scrolls
+                // cleanly from the Season chips directly into Episode 1..N!
+                return FocusableCard(
+                  borderRadius: 10,
+                  onTap: () => _showEpisodeSummaryDialog(context, ep),
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: NatColors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: NatColors.border),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: SizedBox(
+                            width: 148,
+                            height: 84,
+                            child: ep.stillUrl != null
+                                ? CachedNetworkImage(
+                                    imageUrl: ep.stillUrl!,
+                                    fit: BoxFit.cover,
+                                    placeholder: (_, _) => Container(
+                                      color: NatColors.surfaceElevated,
+                                    ),
+                                    errorWidget: (_, _, _) => Container(
+                                      color: NatColors.surfaceElevated,
+                                      child: const Icon(Icons.tv_rounded),
+                                    ),
+                                  )
+                                : Container(
                                     color: NatColors.surfaceElevated,
                                     child: const Icon(Icons.tv_rounded),
                                   ),
-                                )
-                              : Container(
-                                  color: NatColors.surfaceElevated,
-                                  child: const Icon(Icons.tv_rounded),
-                                ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${ep.code} · ${ep.name}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13.5,
-                              ),
-                            ),
-                            if (ep.airDate != null && ep.airDate!.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 2),
-                                child: Text(
-                                  ep.airDate!,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: NatColors.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            if (ep.overview != null &&
-                                ep.overview!.isNotEmpty) ...[
-                              const SizedBox(height: 4),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               Text(
-                                ep.overview!,
-                                maxLines: 2,
+                                '${ep.code} · ${ep.name}',
+                                maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  color: NatColors.textSecondary,
-                                  fontSize: 12,
-                                  height: 1.35,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 14,
                                 ),
                               ),
+                              if (ep.airDate != null && ep.airDate!.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    ep.airDate!,
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: NatColors.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              if (ep.overview != null &&
+                                  ep.overview!.isNotEmpty) ...[
+                                const SizedBox(height: 5),
+                                Text(
+                                  ep.overview!,
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: NatColors.textSecondary,
+                                    fontSize: 12.5,
+                                    height: 1.38,
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 );
               },

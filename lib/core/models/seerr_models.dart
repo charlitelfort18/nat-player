@@ -215,12 +215,14 @@ class SeerrEpisode {
 
   factory SeerrEpisode.fromJson(Map<String, dynamic> json) {
     return SeerrEpisode(
-      episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 0,
-      seasonNumber: (json['seasonNumber'] as num?)?.toInt() ?? 0,
-      name: json['name'] as String? ?? 'Episode',
+      episodeNumber:
+          ((json['episodeNumber'] ?? json['episode_number']) as num?)?.toInt() ?? 0,
+      seasonNumber:
+          ((json['seasonNumber'] ?? json['season_number']) as num?)?.toInt() ?? 0,
+      name: (json['name'] as String?) ?? 'Episode',
       overview: json['overview'] as String?,
-      airDate: json['airDate'] as String?,
-      stillPath: json['stillPath'] as String?,
+      airDate: (json['airDate'] ?? json['air_date']) as String?,
+      stillPath: (json['stillPath'] ?? json['still_path']) as String?,
     );
   }
 }
