@@ -115,24 +115,90 @@ class ArrApi {
     try {
       final resp = await _dio.get<Map<String, dynamic>>(
         '$baseUrl/api/v3/queue',
-        queryParameters: {'pageSize': 25},
+        queryParameters: {
+          'pageSize': 50,
+          if (source == 'Sonarr') 'includeSeries': true,
+          if (source == 'Sonarr') 'includeEpisode': true,
+          if (source == 'Radarr') 'includeMovie': true,
+        },
         options: Options(headers: {'X-Api-Key': apiKey}),
       );
       final records = resp.data?['records'] as List<dynamic>? ?? const [];
-      return records.whereType<Map<String, dynamic>>().map((r) {
+
+      // Group season-pack records sharing the same downloadId (or raw title)
+      // so a 23-episode season pack renders as 1 clean card, not 23 duplicates.
+      final grouped = <String, List<Map<String, dynamic>>>{};
+      for (final r in records.whereType<Map<String, dynamic>>()) {
+        final rawTitle = (r['title'] as String? ?? 'Downloading...').trim();
+        final downloadId = (r['downloadId'] as String? ?? '').trim();
+        final key = downloadId.isNotEmpty ? '$source:$downloadId' : '$source:$rawTitle';
+        grouped.putIfAbsent(key, () => []).add(r);
+      }
+
+      return grouped.values.map((group) {
+        final first = group.first;
+        final cleanTitle = _cleanQueueTitle(first, group.length, source);
         return ArrQueueItem(
-          id: (r['id'] as num?)?.toInt() ?? 0,
-          title: r['title'] as String? ?? 'Downloading...',
+          id: (first['id'] as num?)?.toInt() ?? 0,
+          title: cleanTitle,
           source: source,
-          status: r['status'] as String? ?? 'downloading',
-          sizeBytes: (r['size'] as num?)?.toDouble() ?? 0,
-          sizeLeftBytes: (r['sizeleft'] as num?)?.toDouble() ?? 0,
-          timeLeft: r['timeleft'] as String?,
+          status: first['status'] as String? ?? 'downloading',
+          sizeBytes: (first['size'] as num?)?.toDouble() ?? 0,
+          sizeLeftBytes: (first['sizeleft'] as num?)?.toDouble() ?? 0,
+          timeLeft: first['timeleft'] as String?,
         );
       }).toList();
     } catch (_) {
       return const [];
     }
+  }
+
+  String _cleanQueueTitle(
+    Map<String, dynamic> record,
+    int episodeCount,
+    String source,
+  ) {
+    if (source == 'Sonarr') {
+      final series = record['series'] as Map<String, dynamic>?;
+      final ep = record['episode'] as Map<String, dynamic>?;
+      final seriesTitle = (series?['title'] as String? ?? '').trim();
+      final seasonNum = (ep?['seasonNumber'] as num?)?.toInt();
+      final epNum = (ep?['episodeNumber'] as num?)?.toInt();
+
+      if (seriesTitle.isNotEmpty) {
+        if (episodeCount > 1 && seasonNum != null) {
+          return '$seriesTitle · Season $seasonNum ($episodeCount episodes)';
+        }
+        if (seasonNum != null && epNum != null) {
+          final code =
+              'S${seasonNum.toString().padLeft(2, '0')}E${epNum.toString().padLeft(2, '0')}';
+          return '$seriesTitle · $code';
+        }
+        return seriesTitle;
+      }
+    } else if (source == 'Radarr') {
+      final movie = record['movie'] as Map<String, dynamic>?;
+      final movieTitle = (movie?['title'] as String? ?? '').trim();
+      final year = (movie?['year'] as num?)?.toInt();
+      if (movieTitle.isNotEmpty) {
+        return year != null ? '$movieTitle ($year)' : movieTitle;
+      }
+    }
+
+    // Fallback: clean dots/underscores and strip release tags from raw filename
+    final raw = (record['title'] as String? ?? 'Downloading...').trim();
+    final cleaned = raw
+        .replaceAll(RegExp(r'[._]+'), ' ')
+        .replaceAll(
+          RegExp(
+            r'\b(1080p|2160p|720p|4K|WEB-?DL|WEBRip|BluRay|HDR|DV|x264|x265|HEVC|H\.?264|H\.?265|DDP?\d\.?\d|AAC|Atmos).*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    final base = cleaned.isNotEmpty ? cleaned : raw;
+    return episodeCount > 1 ? '$base ($episodeCount episodes)' : base;
   }
 
   /// Fetches primary disk space (great for keeping track of a 500GB Bytesized box).

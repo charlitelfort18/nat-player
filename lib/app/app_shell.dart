@@ -29,6 +29,48 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell> {
   int _index = 0;
   bool _sidebarExpanded = false;
+  bool _isRefreshing = false;
+  late final List<FocusNode> _sidebarFocusNodes = List.generate(
+    6,
+    (i) => FocusNode(debugLabel: 'SidebarNav_$i'),
+  );
+
+  Future<void> _triggerManualRefresh(BuildContext context) async {
+    if (_isRefreshing) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _isRefreshing = true);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Refreshing library & requests...'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+    try {
+      await ref.read(jellyfinRealtimeProvider).manualRefresh();
+    } finally {
+      if (mounted) {
+        setState(() => _isRefreshing = false);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Library & requests refreshed'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final n in _sidebarFocusNodes) {
+      n.dispose();
+    }
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +79,7 @@ class _AppShellState extends ConsumerState<AppShell> {
         setState(() => _index = cmd!.tabIndex!);
       }
     });
-    final realtime = ref.watch(jellyfinRealtimeProvider);
+    ref.watch(jellyfinRealtimeProvider);
     final config = ref.watch(sessionProvider).asData?.value;
     final queueCount = ref.watch(arrQueueProvider).asData?.value.length ?? 0;
     final ff = DeviceLayout.formFactor(
@@ -68,7 +110,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
     final safeIndex = _index.clamp(0, pages.length - 1);
 
-    // 1. Firestick / TV Netflix-style Expandable Left Sidebar
+    // 1. Firestick / TV Netflix-style Overlay Sidebar (zero content reflow / zero text smearing)
     if (isTv) {
       final navDestinations = <({
         IconData icon,
@@ -116,96 +158,159 @@ class _AppShellState extends ConsumerState<AppShell> {
 
       return Scaffold(
         backgroundColor: NatColors.background,
-        body: Row(
+        body: Stack(
           children: [
-            Focus(
-              skipTraversal: true,
-              onFocusChange: (focused) {
-                if (_sidebarExpanded != focused) {
-                  setState(() => _sidebarExpanded = focused);
-                }
-              },
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOutCubic,
-                width: _sidebarExpanded ? 216 : 74,
-                color: NatColors.canvasBlack,
-                child: SafeArea(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const SizedBox(height: 16),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        child: _TvSidebarItem(
-                          expanded: _sidebarExpanded,
-                          selected: false,
-                          icon: Icons.person_rounded,
-                          label: config?.jellyfinUsername ?? 'Profile',
-                          customLeading: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: NatColors.netflixRed,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              (config?.jellyfinUsername ?? 'N')
-                                  .substring(0, 1)
-                                  .toUpperCase(),
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w900,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ),
-                          onTap: () => _openProfilePicker(context),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Expanded(
-                        child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          itemCount: navDestinations.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 4),
-                          itemBuilder: (context, i) {
-                            final d = navDestinations[i];
-                            final selected = safeIndex == i;
-                            return _TvSidebarItem(
-                              expanded: _sidebarExpanded,
-                              selected: selected,
-                              icon: selected ? d.selectedIcon : d.icon,
-                              label: d.label,
-                              badgeCount: d.badge,
-                              onTap: () => setState(() => _index = i),
-                            );
-                          },
-                        ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
-                        child: _TvSidebarItem(
-                          expanded: _sidebarExpanded,
-                          selected: false,
-                          icon: Icons.refresh_rounded,
-                          label: 'Refresh',
-                          onTap: realtime.refreshAll,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const VerticalDivider(width: 1, color: NatColors.border),
-            Expanded(
+            // Main content sits at a fixed left offset (74px) so expanding the
+            // overlay sidebar NEVER causes layout reflow or text smearing.
+            Positioned.fill(
+              left: 74,
               child: ColoredBox(
                 color: NatColors.background,
                 child: KeyedSubtree(
                   key: ValueKey<int>(safeIndex),
                   child: pages[safeIndex],
+                ),
+              ),
+            ),
+
+            // Dark scrim over content when sidebar is expanded
+            Positioned.fill(
+              left: 74,
+              child: IgnorePointer(
+                ignoring: !_sidebarExpanded,
+                child: AnimatedOpacity(
+                  opacity: _sidebarExpanded ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 160),
+                  child: const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Color(0xCC0A0A0A),
+                          Color(0x550A0A0A),
+                          Color(0x000A0A0A),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+
+            // Overlay Left Sidebar — remembers active route when focus re-enters
+            Positioned(
+              top: 0,
+              bottom: 0,
+              left: 0,
+              child: Focus(
+                skipTraversal: true,
+                onFocusChange: (focused) {
+                  final wasCollapsed = !_sidebarExpanded;
+                  if (_sidebarExpanded != focused) {
+                    setState(() => _sidebarExpanded = focused);
+                  }
+                  if (wasCollapsed && focused) {
+                    final activeNode = _sidebarFocusNodes[
+                        safeIndex.clamp(0, _sidebarFocusNodes.length - 1)];
+                    if (!activeNode.hasFocus) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted && _sidebarExpanded) {
+                          activeNode.requestFocus();
+                        }
+                      });
+                    }
+                  }
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  curve: Curves.easeOutCubic,
+                  width: _sidebarExpanded ? 216 : 74,
+                  decoration: const BoxDecoration(
+                    color: NatColors.canvasBlack,
+                    border: Border(
+                      right: BorderSide(color: NatColors.border, width: 0.8),
+                    ),
+                  ),
+                  child: SafeArea(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: _TvSidebarItem(
+                            expanded: _sidebarExpanded,
+                            selected: false,
+                            icon: Icons.person_rounded,
+                            label: config?.jellyfinUsername ?? 'Profile',
+                            customLeading: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: NatColors.netflixRed,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                (config?.jellyfinUsername ?? 'N')
+                                    .substring(0, 1)
+                                    .toUpperCase(),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 15,
+                                ),
+                              ),
+                            ),
+                            onTap: () => _openProfilePicker(context),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Expanded(
+                          child: ListView.separated(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            itemCount: navDestinations.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 4),
+                            itemBuilder: (context, i) {
+                              final d = navDestinations[i];
+                              final selected = safeIndex == i;
+                              return _TvSidebarItem(
+                                focusNode: _sidebarFocusNodes[i],
+                                expanded: _sidebarExpanded,
+                                selected: selected,
+                                icon: selected ? d.selectedIcon : d.icon,
+                                label: d.label,
+                                badgeCount: d.badge,
+                                onTap: () => setState(() => _index = i),
+                              );
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 16),
+                          child: _TvSidebarItem(
+                            expanded: _sidebarExpanded,
+                            selected: false,
+                            icon: Icons.refresh_rounded,
+                            label: _isRefreshing ? 'Refreshing...' : 'Refresh',
+                            customLeading: _isRefreshing
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : null,
+                            onTap: () => _triggerManualRefresh(context),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -320,16 +425,14 @@ class _AppShellState extends ConsumerState<AppShell> {
                       ),
                     IconButton(
                       tooltip: 'Refresh Library',
-                      icon: const Icon(Icons.refresh_rounded, size: 20),
-                      onPressed: () {
-                        realtime.refreshAll();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Refreshing library...'),
-                            duration: Duration(seconds: 1),
-                          ),
-                        );
-                      },
+                      icon: _isRefreshing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 20),
+                      onPressed: () => _triggerManualRefresh(context),
                     ),
                     const SizedBox(width: 6),
                     InkWell(
@@ -434,6 +537,7 @@ class _TvSidebarItem extends StatefulWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.focusNode,
     this.badgeCount = 0,
     this.customLeading,
   });
@@ -443,6 +547,7 @@ class _TvSidebarItem extends StatefulWidget {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final FocusNode? focusNode;
   final int badgeCount;
   final Widget? customLeading;
 
@@ -469,6 +574,7 @@ class _TvSidebarItemState extends State<_TvSidebarItem> {
         );
 
     return Focus(
+      focusNode: widget.focusNode,
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, event) {
         if (event is KeyDownEvent &&

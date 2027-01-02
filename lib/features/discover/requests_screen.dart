@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/device_layout.dart';
 import '../../app/theme.dart';
 import '../../core/models/seerr_models.dart';
 import '../../core/providers/seerr_providers.dart';
+import '../../core/providers/session_provider.dart';
 import '../../core/services/arr_api.dart';
 import '../../widgets/focusable_card.dart';
 import '../detail/media_detail_screen.dart';
@@ -17,20 +19,27 @@ class RequestsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final config = ref.watch(sessionProvider).asData?.value;
+    final isTv = DeviceLayout.isTv(context, forceTvMode: config?.forceTvMode);
     final requestsAsync = ref.watch(seerrRequestsProvider);
     final queueAsync = ref.watch(arrQueueProvider);
 
     return Scaffold(
+      backgroundColor: NatColors.background,
       appBar: AppBar(
+        backgroundColor: NatColors.background,
+        automaticallyImplyLeading: !isTv,
         title: const Text('My Requests'),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () {
-              ref.invalidate(seerrRequestsProvider);
-              ref.invalidate(arrQueueProvider);
-            },
-          ),
+          // On Fire TV, the left sidebar already has Refresh — avoid duplicate refresh icon stealing D-pad focus.
+          if (!isTv)
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: () {
+                ref.invalidate(seerrRequestsProvider);
+                ref.invalidate(arrQueueProvider);
+              },
+            ),
         ],
       ),
       body: RefreshIndicator(
@@ -40,9 +49,9 @@ class RequestsScreen extends ConsumerWidget {
           ref.invalidate(arrQueueProvider);
         },
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: EdgeInsets.all(isTv ? 24 : 16),
           children: [
-            // Live Sonarr / Radarr Downloads (plain, friendly labels)
+            // Live Sonarr / Radarr Downloads (deduplicated & D-pad focusable!)
             queueAsync.when(
               loading: () => const SizedBox.shrink(),
               error: (_, _) => const SizedBox.shrink(),
@@ -59,54 +68,65 @@ class RequestsScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    ...queue.map(
-                      (q) => Card(
-                        margin: const EdgeInsets.only(bottom: 10),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  const Icon(
-                                    Icons.downloading_rounded,
-                                    size: 18,
-                                    color: NatColors.netflixRed,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      q.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14,
+                    ...queue.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final q = entry.value;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: FocusableCard(
+                          autofocus: isTv && idx == 0,
+                          borderRadius: 12,
+                          onTap: () {
+                            ref.invalidate(arrQueueProvider);
+                            ref.invalidate(seerrRequestsProvider);
+                          },
+                          child: Container(
+                            color: NatColors.surface,
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.downloading_rounded,
+                                      size: 18,
+                                      color: NatColors.netflixRed,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        q.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              LinearProgressIndicator(
-                                value: q.progressFraction,
-                                color: NatColors.netflixRed,
-                                backgroundColor: Colors.white12,
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                q.friendlyStatus,
-                                style: const TextStyle(
-                                  color: NatColors.textSecondary,
-                                  fontSize: 12,
+                                  ],
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 8),
+                                LinearProgressIndicator(
+                                  value: q.progressFraction,
+                                  color: NatColors.netflixRed,
+                                  backgroundColor: Colors.white12,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  q.friendlyStatus,
+                                  style: const TextStyle(
+                                    color: NatColors.textSecondary,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                     const SizedBox(height: 14),
                   ],
                 );
