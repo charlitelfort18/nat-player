@@ -10,11 +10,12 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../app/theme.dart';
 import '../../core/models/jellyfin_models.dart';
-import '../../core/providers/jellyfin_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/app_logger.dart';
 import '../../core/services/download_service.dart';
 import '../../core/services/jellyfin_api.dart';
 import '../../core/services/jellyfin_realtime.dart';
+import 'android_exo_player.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
@@ -36,8 +37,15 @@ class PlayerScreen extends ConsumerStatefulWidget {
 
 class _PlayerScreenState extends ConsumerState<PlayerScreen>
     with WidgetsBindingObserver {
-  late final Player _player;
-  late final VideoController _videoController;
+  // On Android / Fire TV: native Media3 ExoPlayer rendering zero-copy directly
+  // onto a hardware SurfaceView (1:1 with official Jellyfin Android TV).
+  // On iOS / iPad / Desktop: media_kit (libmpv) with full Direct Play.
+  final bool _useNativeExo = Platform.isAndroid;
+
+  AndroidExoPlayerController? _exoController;
+  Player? _player;
+  VideoController? _videoController;
+
   JellyfinApi? _api;
   JellyfinRealtimeService? _realtime;
 
@@ -47,6 +55,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   String _playSessionId = '';
   String _mediaSourceId = '';
+  bool _isTranscoding = false;
   List<MediaSegment> _segments = const [];
   MediaSegment? _activeSegment;
   JellyfinItem? _nextEpisode;
@@ -60,7 +69,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   bool _isDisposed = false;
   bool _reportedStop = false;
   bool _fillScreen = false;
-  bool _useSoftwareDecoder = false;
+  bool _lastReportedPlaying = false;
   double _playbackRate = 1.0;
   double _brightnessOverlay = 0.0; // 0.0 = full bright, 0.7 = dimmed
   double _volume = 100.0;
@@ -69,6 +78,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Timer? _hideControlsTimer;
   Timer? _gestureToastTimer;
   Timer? _progressReportTimer;
+  StreamSubscription<ExoPlayerState>? _exoSub;
   StreamSubscription<Duration>? _posSub;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<Tracks>? _tracksSub;
@@ -77,6 +87,18 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   bool get _isOffline => widget.offlineDownload != null;
 
+  bool get _isPlaying => _useNativeExo
+      ? (_exoController?.state.isPlaying ?? false)
+      : (_player?.state.playing ?? false);
+
+  Duration get _position => _useNativeExo
+      ? (_exoController?.state.position ?? Duration.zero)
+      : (_player?.state.position ?? Duration.zero);
+
+  Duration get _duration => _useNativeExo
+      ? (_exoController?.state.duration ?? Duration.zero)
+      : (_player?.state.duration ?? Duration.zero);
+
   @override
   void initState() {
     super.initState();
@@ -84,33 +106,21 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _api = ref.read(jellyfinApiProvider);
     _realtime = ref.read(jellyfinRealtimeProvider);
     _realtime?.setPlayingVideo(true);
-    _player = Player(
-      configuration: PlayerConfiguration(
-        // 24 MB on Android/Fire TV prevents Fire OS OOM kills during 4K/seek;
-        // 64 MB on iOS/iPad where RAM is more plentiful.
-        bufferSize: Platform.isAndroid ? 24 * 1024 * 1024 : 64 * 1024 * 1024,
-      ),
-    );
-    _videoController = VideoController(
-      _player,
-      configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: true,
-        androidAttachSurfaceAfterVideoParameters: false,
-      ),
-    );
 
-    // Fix Fire TV / Android MediaCodec zero-copy stride corruption (green lines),
-    // cap back-buffer memory to stop crashes, and ensure crisp HDR tone-mapping.
-    if (Platform.isAndroid && _player.platform is NativePlayer) {
-      final native = _player.platform as NativePlayer;
-      unawaited(native.setProperty('hwdec', 'mediacodec-copy'));
-      unawaited(native.setProperty('gpu-dumb-mode', 'no'));
-      unawaited(native.setProperty('scale', 'bilinear'));
-      unawaited(native.setProperty('hdr-compute-peak', 'no'));
-      unawaited(native.setProperty('tone-mapping', 'hable'));
-      unawaited(native.setProperty('cache', 'yes'));
-      unawaited(native.setProperty('demuxer-max-bytes', '24MiB'));
-      unawaited(native.setProperty('demuxer-max-back-bytes', '8MiB'));
+    if (_useNativeExo) {
+      _exoController = AndroidExoPlayerController();
+    } else {
+      _player = Player(
+        configuration: const PlayerConfiguration(
+          bufferSize: 64 * 1024 * 1024,
+        ),
+      );
+      _videoController = VideoController(
+        _player!,
+        configuration: const VideoControllerConfiguration(
+          enableHardwareAcceleration: true,
+        ),
+      );
     }
 
     WakelockPlus.enable();
@@ -124,9 +134,88 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      if (!_isDisposed && _player.state.playing) {
-        _player.pause();
+      if (!_isDisposed && _isPlaying) {
+        _pausePlayback();
       }
+    }
+  }
+
+  void _playOrPause() {
+    if (_useNativeExo) {
+      unawaited(_exoController?.togglePlayPause());
+    } else {
+      _player?.playOrPause();
+    }
+  }
+
+  void _pausePlayback() {
+    if (_useNativeExo) {
+      unawaited(_exoController?.pause());
+    } else {
+      _player?.pause();
+    }
+  }
+
+  void _seekTo(Duration target) {
+    if (_useNativeExo) {
+      unawaited(_exoController?.seekTo(target));
+    } else {
+      _player?.seek(target);
+    }
+  }
+
+  void _applyPreferredExoTracks(
+    ExoPlayerState state,
+    String prefAudio,
+    String prefSub,
+  ) {
+    if (_didApplyPreferredTracks) return;
+    if (state.audioTracks.isEmpty && state.subtitleTracks.isEmpty) return;
+    _didApplyPreferredTracks = true;
+
+    if (prefAudio.isNotEmpty && state.audioTracks.isNotEmpty) {
+      final match = state.audioTracks.where((t) {
+        final hay = '${t.language} ${t.label}'.toLowerCase();
+        return hay.contains(prefAudio.toLowerCase());
+      });
+      if (match.isNotEmpty) {
+        unawaited(
+          _exoController?.selectAudioTrack(
+            match.first.groupIndex,
+            match.first.trackIndex,
+          ),
+        );
+      }
+    }
+
+    if (prefSub == 'off') {
+      unawaited(_exoController?.disableSubtitles());
+    } else if (prefSub.isNotEmpty && state.subtitleTracks.isNotEmpty) {
+      final match = state.subtitleTracks.where((t) {
+        final hay = '${t.language} ${t.label}'.toLowerCase();
+        return hay.contains(prefSub.toLowerCase());
+      });
+      if (match.isNotEmpty) {
+        unawaited(
+          _exoController?.selectSubtitleTrack(
+            match.first.groupIndex,
+            match.first.trackIndex,
+          ),
+        );
+      }
+    }
+  }
+
+  void _updateSegmentForPosition(Duration pos) {
+    MediaSegment? matched;
+    for (final seg in _segments) {
+      if (seg.contains(pos)) {
+        matched = seg;
+        break;
+      }
+    }
+    if (matched != _activeSegment && mounted) {
+      setState(() => _activeSegment = matched);
     }
   }
 
@@ -137,50 +226,45 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final prefSub =
         widget.preferredSubtitleLang ?? config?.preferredSubtitleLang ?? 'eng';
 
-    // Listen for track list so we auto-apply preferred audio & subtitle languages
-    _tracksSub = _player.stream.tracks.listen((tracks) {
-      if (_isDisposed || _didApplyPreferredTracks) return;
-      if (tracks.audio.length <= 2 && tracks.subtitle.length <= 2) return;
-      _didApplyPreferredTracks = true;
-
-      if (prefAudio.isNotEmpty) {
-        final match = tracks.audio.where((t) {
-          final hay = '${t.language ?? ''} ${t.title ?? ''}'.toLowerCase();
-          return hay.contains(prefAudio.toLowerCase());
-        });
-        if (match.isNotEmpty) {
-          _player.setAudioTrack(match.first);
-        }
-      }
-
-      if (prefSub == 'off') {
-        _player.setSubtitleTrack(SubtitleTrack.no());
-      } else if (prefSub.isNotEmpty) {
-        final match = tracks.subtitle.where((t) {
-          final hay = '${t.language ?? ''} ${t.title ?? ''}'.toLowerCase();
-          return hay.contains(prefSub.toLowerCase());
-        });
-        if (match.isNotEmpty) {
-          _player.setSubtitleTrack(match.first);
-        }
-      }
-    });
-
     // Offline local file playback (flights / travel)
     if (_isOffline) {
       try {
         final dl = widget.offlineDownload!;
-        await _player.open(Media(dl.localVideoPath), play: true);
-        if (_isDisposed || !mounted) {
-          await _player.stop();
-          return;
+        if (_useNativeExo) {
+          final extSubs = dl.localSubtitlePaths
+              .map(
+                (p) => <String, String>{
+                  'url': Uri.file(p).toString(),
+                  'language': prefSub.isNotEmpty ? prefSub : 'eng',
+                  'label': 'Subtitles',
+                  'mimeType': p.endsWith('.srt')
+                      ? 'application/x-subrip'
+                      : 'text/vtt',
+                },
+              )
+              .toList();
+          _exoSub = _exoController!.stateStream.listen((st) {
+            if (_isDisposed || !mounted) return;
+            _applyPreferredExoTracks(st, prefAudio, prefSub);
+            if (mounted) setState(() {});
+          });
+          await _exoController!.open(
+            url: Uri.file(dl.localVideoPath).toString(),
+            externalSubtitles: extSubs,
+          );
+        } else {
+          await _player!.open(Media(dl.localVideoPath), play: true);
+          if (_isDisposed || !mounted) {
+            await _player!.stop();
+            return;
+          }
+          for (final subPath in dl.localSubtitlePaths) {
+            await _player!.setSubtitleTrack(SubtitleTrack.uri(subPath));
+          }
+          _playingSub = _player!.stream.playing.listen((_) {
+            if (mounted && !_isDisposed) setState(() {});
+          });
         }
-        for (final subPath in dl.localSubtitlePaths) {
-          await _player.setSubtitleTrack(SubtitleTrack.uri(subPath));
-        }
-        _playingSub = _player.stream.playing.listen((_) {
-          if (mounted && !_isDisposed) setState(() {});
-        });
         if (mounted) {
           setState(() => _loading = false);
           _scheduleHideControls();
@@ -233,116 +317,196 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         source: source,
         preferDirectPlay: config.preferDirectPlay,
       );
+      _isTranscoding = streamUrl.contains('.m3u8') || !source.supportsDirectPlay;
 
-      // Apply Android/Fire TV decoder properties AFTER VideoController finishes
-      // initializing so media_kit_video doesn't overwrite hwdec back to mediacodec.
-      // Auto-select Software decoding for 10-bit HEVC / Dolby Vision encodes on
-      // Firestick to permanently eliminate green horizontal stride lines.
-      if (Platform.isAndroid && _player.platform is NativePlayer) {
-        await _videoController.platform.future;
-        final native = _player.platform as NativePlayer;
-        final vStream =
-            source.videoStreams.isNotEmpty ? source.videoStreams.first : null;
-        final profile = (vStream?.profile ?? '').toLowerCase();
-        final range =
-            '${vStream?.videoRangeType ?? ''} ${vStream?.videoRange ?? ''}'
-                .toLowerCase();
-        final is10BitOrDv = profile.contains('10') ||
-            range.contains('dovi') ||
-            range.contains('dolby') ||
-            range.contains('hdr');
-        if (is10BitOrDv) {
-          _useSoftwareDecoder = true;
-          await native.setProperty('hwdec', 'no');
-        } else {
-          await native.setProperty('hwdec', 'mediacodec-copy');
-        }
-      }
+      AppLogger.instance.log(
+        'PLAYER',
+        'Opening ${widget.item.name} via ${_useNativeExo ? "Media3 ExoPlayer (HW SurfaceView)" : "media_kit"} '
+            '[${_isTranscoding ? "HLS Transcode" : "Direct Play"}]',
+      );
 
       final startPos = widget.item.resumePosition.inSeconds > 5
           ? widget.item.resumePosition
           : null;
 
-      // Silent HLS transcode fallback if Direct Play encounters a stream error
-      _errorSub = _player.stream.error.listen((errMsg) async {
-        if (_isDisposed || _didTryHlsFallback || errMsg.trim().isEmpty) return;
-        _didTryHlsFallback = true;
-        final hlsUrl = api.buildHlsFallbackUrl(
-          itemId: widget.item.id,
-          mediaSourceId: _mediaSourceId,
-          playSessionId: _playSessionId,
-        );
-        await _player.open(Media(hlsUrl, start: startPos), play: true);
-      });
+      if (_useNativeExo) {
+        // Attach external Jellyfin subtitle tracks (embedded SRT/SUBRIP/ASS/PGS
+        // are automatically discovered by ExoPlayer from the MKV/MP4/HLS stream).
+        final extSubs = <Map<String, String>>[];
+        for (final sub in source.subtitleStreams.where((s) => s.isExternal)) {
+          final subUrl = api.externalSubtitleUrl(
+            itemId: widget.item.id,
+            mediaSourceId: source.id,
+            streamIndex: sub.index,
+            format: 'vtt',
+          );
+          extSubs.add({
+            'url': subUrl,
+            'language': sub.language ?? '',
+            'label': sub.label,
+            'mimeType': 'text/vtt',
+          });
+        }
 
-      await _player.open(Media(streamUrl, start: startPos), play: true);
-      if (_isDisposed || !mounted) {
-        await _player.stop();
-        return;
-      }
+        _exoSub = _exoController!.stateStream.listen((st) async {
+          if (_isDisposed || !mounted) return;
 
-      // Load matching external Jellyfin subtitle track if present
-      if (prefSub.isNotEmpty && prefSub != 'off') {
-        final extSubs = source.subtitleStreams.where((s) => s.isExternal);
-        for (final sub in extSubs) {
-          final hay = '${sub.language ?? ''} ${sub.title ?? ''}'.toLowerCase();
-          if (hay.contains(prefSub.toLowerCase())) {
-            final subUrl = api.externalSubtitleUrl(
+          // Silent HLS transcode fallback if Direct Play encounters a MediaCodec/format error
+          if (st.error != null && st.error!.isNotEmpty && !_didTryHlsFallback) {
+            _didTryHlsFallback = true;
+            _isTranscoding = true;
+            AppLogger.instance.log(
+              'PLAYER',
+              'ExoPlayer Direct Play error (${st.error}); falling back to Jellyfin HLS',
+            );
+            final hlsUrl = api.buildHlsFallbackUrl(
               itemId: widget.item.id,
-              mediaSourceId: source.id,
-              streamIndex: sub.index,
-              format: 'vtt',
+              mediaSourceId: _mediaSourceId,
+              playSessionId: _playSessionId,
             );
-            await _player.setSubtitleTrack(
-              SubtitleTrack.uri(subUrl, title: sub.label, language: sub.language),
+            await _exoController!.open(
+              url: hlsUrl,
+              startPosition: st.position.inSeconds > 5 ? st.position : startPos,
+              externalSubtitles: extSubs,
             );
-            break;
+            return;
           }
-        }
-      }
 
-      _posSub = _player.stream.position.listen((pos) {
-        if (_isDisposed) return;
-        // If libmpv honored Media(start:), pos is already near startPos;
-        // otherwise perform a single fallback seek once duration is known.
-        if (!_didInitialSeek &&
-            startPos != null &&
-            _player.state.duration > Duration.zero) {
-          _didInitialSeek = true;
-          if ((pos - startPos).abs().inSeconds > 8) {
-            _player.seek(startPos);
+          _applyPreferredExoTracks(st, prefAudio, prefSub);
+          _updateSegmentForPosition(st.position);
+
+          if (st.isPlaying != _lastReportedPlaying) {
+            _lastReportedPlaying = st.isPlaying;
+            unawaited(
+              api.reportPlaybackProgress(
+                itemId: widget.item.id,
+                mediaSourceId: _mediaSourceId,
+                playSessionId: _playSessionId,
+                position: st.position,
+                isPaused: !st.isPlaying,
+              ),
+            );
           }
-        }
 
-        MediaSegment? matched;
-        for (final seg in _segments) {
-          if (seg.contains(pos)) {
-            matched = seg;
-            break;
+          if (st.isCompleted && _nextEpisode != null && mounted && !_isDisposed) {
+            unawaited(_playNextEpisode());
+            return;
           }
-        }
-        if (matched != _activeSegment && mounted) {
-          setState(() => _activeSegment = matched);
-        }
-      });
 
-      _playingSub = _player.stream.playing.listen((isPlaying) {
-        if (_isDisposed || !mounted) return;
-        setState(() {});
-        api.reportPlaybackProgress(
-          itemId: widget.item.id,
-          mediaSourceId: _mediaSourceId,
-          playSessionId: _playSessionId,
-          position: _player.state.position,
-          isPaused: !isPlaying,
+          if (mounted) setState(() {});
+        });
+
+        await _exoController!.open(
+          url: streamUrl,
+          startPosition: startPos,
+          externalSubtitles: extSubs,
         );
-      });
-
-      _completedSub = _player.stream.completed.listen((done) {
-        if (done && _nextEpisode != null && mounted && !_isDisposed) {
-          _playNextEpisode();
+        if (_isDisposed || !mounted) {
+          await _exoController!.stop();
+          return;
         }
-      });
+      } else {
+        // iOS / iPad / Desktop: media_kit (libmpv)
+        _tracksSub = _player!.stream.tracks.listen((tracks) {
+          if (_isDisposed || _didApplyPreferredTracks) return;
+          if (tracks.audio.length <= 2 && tracks.subtitle.length <= 2) return;
+          _didApplyPreferredTracks = true;
+
+          if (prefAudio.isNotEmpty) {
+            final match = tracks.audio.where((t) {
+              final hay = '${t.language ?? ''} ${t.title ?? ''}'.toLowerCase();
+              return hay.contains(prefAudio.toLowerCase());
+            });
+            if (match.isNotEmpty) {
+              _player!.setAudioTrack(match.first);
+            }
+          }
+
+          if (prefSub == 'off') {
+            _player!.setSubtitleTrack(SubtitleTrack.no());
+          } else if (prefSub.isNotEmpty) {
+            final match = tracks.subtitle.where((t) {
+              final hay = '${t.language ?? ''} ${t.title ?? ''}'.toLowerCase();
+              return hay.contains(prefSub.toLowerCase());
+            });
+            if (match.isNotEmpty) {
+              _player!.setSubtitleTrack(match.first);
+            }
+          }
+        });
+
+        _errorSub = _player!.stream.error.listen((errMsg) async {
+          if (_isDisposed || _didTryHlsFallback || errMsg.trim().isEmpty) return;
+          _didTryHlsFallback = true;
+          _isTranscoding = true;
+          final hlsUrl = api.buildHlsFallbackUrl(
+            itemId: widget.item.id,
+            mediaSourceId: _mediaSourceId,
+            playSessionId: _playSessionId,
+          );
+          await _player!.open(Media(hlsUrl, start: startPos), play: true);
+        });
+
+        await _player!.open(Media(streamUrl, start: startPos), play: true);
+        if (_isDisposed || !mounted) {
+          await _player!.stop();
+          return;
+        }
+
+        if (prefSub.isNotEmpty && prefSub != 'off') {
+          final extSubs = source.subtitleStreams.where((s) => s.isExternal);
+          for (final sub in extSubs) {
+            final hay = '${sub.language ?? ''} ${sub.title ?? ''}'.toLowerCase();
+            if (hay.contains(prefSub.toLowerCase())) {
+              final subUrl = api.externalSubtitleUrl(
+                itemId: widget.item.id,
+                mediaSourceId: source.id,
+                streamIndex: sub.index,
+                format: 'vtt',
+              );
+              await _player!.setSubtitleTrack(
+                SubtitleTrack.uri(
+                  subUrl,
+                  title: sub.label,
+                  language: sub.language,
+                ),
+              );
+              break;
+            }
+          }
+        }
+
+        _posSub = _player!.stream.position.listen((pos) {
+          if (_isDisposed) return;
+          if (!_didInitialSeek &&
+              startPos != null &&
+              _player!.state.duration > Duration.zero) {
+            _didInitialSeek = true;
+            if ((pos - startPos).abs().inSeconds > 8) {
+              _player!.seek(startPos);
+            }
+          }
+          _updateSegmentForPosition(pos);
+        });
+
+        _playingSub = _player!.stream.playing.listen((isPlaying) {
+          if (_isDisposed || !mounted) return;
+          setState(() {});
+          api.reportPlaybackProgress(
+            itemId: widget.item.id,
+            mediaSourceId: _mediaSourceId,
+            playSessionId: _playSessionId,
+            position: _player!.state.position,
+            isPaused: !isPlaying,
+          );
+        });
+
+        _completedSub = _player!.stream.completed.listen((done) {
+          if (done && _nextEpisode != null && mounted && !_isDisposed) {
+            _playNextEpisode();
+          }
+        });
+      }
 
       await api.reportPlaybackStart(
         itemId: widget.item.id,
@@ -358,8 +522,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           itemId: widget.item.id,
           mediaSourceId: _mediaSourceId,
           playSessionId: _playSessionId,
-          position: _player.state.position,
-          isPaused: !_player.state.playing,
+          position: _position,
+          isPaused: !_isPlaying,
         );
       });
 
@@ -388,7 +552,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   void _scheduleHideControls() {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(const Duration(seconds: 5), () {
-      if (mounted && _player.state.playing) {
+      if (mounted && _isPlaying) {
         setState(() => _showControls = false);
         _rootFocus.requestFocus();
       }
@@ -401,12 +565,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   }
 
   void _seekRelative(int deltaSeconds) {
-    final current = _player.state.position;
-    final total = _player.state.duration;
+    final current = _position;
+    final total = _duration;
     var target = current + Duration(seconds: deltaSeconds);
     if (target < Duration.zero) target = Duration.zero;
     if (total > Duration.zero && target > total) target = total;
-    _player.seek(target);
+    _seekTo(target);
     _showToast(deltaSeconds > 0 ? '+${deltaSeconds}s' : '${deltaSeconds}s');
     _revealControls();
   }
@@ -488,18 +652,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _scheduleHideControls();
   }
 
-  Future<void> _toggleDecoderMode() async {
-    if (_player.platform is! NativePlayer) return;
-    final nextSw = !_useSoftwareDecoder;
-    final native = _player.platform as NativePlayer;
-    await native.setProperty('hwdec', nextSw ? 'no' : 'mediacodec-copy');
-    if (mounted) {
-      setState(() => _useSoftwareDecoder = nextSw);
-      _showToast(nextSw ? 'Decoder: Software (Safe)' : 'Decoder: Hardware');
-      _scheduleHideControls();
-    }
-  }
-
   void _revealControlsAndFocus(FocusNode target) {
     setState(() => _showControls = true);
     _scheduleHideControls();
@@ -512,9 +664,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
 
-    // Dedicated hardware media keys ALWAYS work even when HUD is visible.
     if (key == LogicalKeyboardKey.mediaPlayPause) {
-      _player.playOrPause();
+      _playOrPause();
       _revealControls();
       return KeyEventResult.handled;
     }
@@ -527,19 +678,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return KeyEventResult.handled;
     }
 
-    // When HUD is visible, let D-pad Up/Down/Left/Right/Select navigate
-    // freely across top bar buttons (Audio, Subtitles, Episodes, Speed, etc.)
-    // and center Play/Pause/Seek controls!
     if (_showControls) {
       _scheduleHideControls();
       return KeyEventResult.ignored;
     }
 
-    // When HUD is hidden (fullscreen playback):
     if (key == LogicalKeyboardKey.select ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.space) {
-      _player.playOrPause();
+      _playOrPause();
       _revealControlsAndFocus(_playPauseFocus);
       return KeyEventResult.handled;
     }
@@ -552,7 +699,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowUp) {
-      // Up reveals the HUD and jumps straight to the top bar (Audio/Subtitles)
       _revealControlsAndFocus(_audioFocus);
       return KeyEventResult.handled;
     }
@@ -613,9 +759,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     final langName = _langNames[langKey] ??
         (langKey.isNotEmpty ? langKey.toUpperCase() : '');
 
-    // Strip spammy release-group URLs like "www.hackstore.ac" from track titles
     var cleanTitle = (title ?? '')
-        .replaceAll(RegExp(r'https?://\S+|www\.\S+|\S+\.(ac|com|net|org|tv|cc)\b', caseSensitive: false), '')
+        .replaceAll(
+          RegExp(
+            r'https?://\S+|www\.\S+|\S+\.(ac|com|net|org|tv|cc)\b',
+            caseSensitive: false,
+          ),
+          '',
+        )
         .replaceAll(RegExp(r'[\[\]\(\)\-_]+'), ' ')
         .trim();
 
@@ -624,7 +775,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     if (lowerTitle.contains('forced') || lowerTitle.contains('forzado')) {
       tags.add('Forced');
       cleanTitle = cleanTitle
-          .replaceAll(RegExp(r'\b(forced|forzados?)\b', caseSensitive: false), '')
+          .replaceAll(
+            RegExp(r'\b(forced|forzados?)\b', caseSensitive: false),
+            '',
+          )
           .trim();
     }
     if (lowerTitle.contains('sdh') || lowerTitle.contains('cc')) {
@@ -652,19 +806,118 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
   Future<void> _showTrackPicker({required bool isSubtitle}) async {
     _hideControlsTimer?.cancel();
-    final rawTracks = isSubtitle
-        ? _player.state.tracks.subtitle
-        : _player.state.tracks.audio;
 
-    // Filter out libmpv internal dummy tracks ('auto' and 'no')
+    if (_useNativeExo) {
+      final st = _exoController!.state;
+      final tracks = isSubtitle ? st.subtitleTracks : st.audioTracks;
+      final anySelected = tracks.any((t) => t.selected);
+
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: NatColors.surface,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            children: [
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  isSubtitle ? 'Subtitles' : 'Audio Tracks',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              if (isSubtitle)
+                ListTile(
+                  autofocus: !anySelected || tracks.isEmpty,
+                  leading: const Icon(Icons.subtitles_off_outlined),
+                  title: const Text('Off'),
+                  trailing: !anySelected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: NatColors.netflixRed,
+                        )
+                      : null,
+                  onTap: () {
+                    unawaited(_exoController!.disableSubtitles());
+                    Navigator.pop(ctx);
+                  },
+                ),
+              ...tracks.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final track = entry.value;
+                final label = _formatTrackLabel(
+                  language: track.language,
+                  title: track.label,
+                  fallbackIndex: idx,
+                  isSubtitle: isSubtitle,
+                );
+                return ListTile(
+                  autofocus: track.selected || (!isSubtitle && idx == 0),
+                  leading: Icon(
+                    isSubtitle
+                        ? Icons.subtitles_outlined
+                        : Icons.audiotrack_rounded,
+                    color: track.selected ? NatColors.netflixRed : null,
+                  ),
+                  title: Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight:
+                          track.selected ? FontWeight.w800 : FontWeight.w500,
+                    ),
+                  ),
+                  trailing: track.selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: NatColors.netflixRed,
+                        )
+                      : null,
+                  onTap: () {
+                    if (isSubtitle) {
+                      unawaited(
+                        _exoController!.selectSubtitleTrack(
+                          track.groupIndex,
+                          track.trackIndex,
+                        ),
+                      );
+                    } else {
+                      unawaited(
+                        _exoController!.selectAudioTrack(
+                          track.groupIndex,
+                          track.trackIndex,
+                        ),
+                      );
+                    }
+                    Navigator.pop(ctx);
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
+      );
+      _scheduleHideControls();
+      return;
+    }
+
+    // iOS / iPad: media_kit track picker
+    final rawTracks = isSubtitle
+        ? _player!.state.tracks.subtitle
+        : _player!.state.tracks.audio;
+
     final tracks = rawTracks.where((t) {
       final id = isSubtitle ? (t as SubtitleTrack).id : (t as AudioTrack).id;
       return id != 'auto' && id != 'no';
     }).toList();
 
     final activeId = isSubtitle
-        ? _player.state.track.subtitle.id
-        : _player.state.track.audio.id;
+        ? _player!.state.track.subtitle.id
+        : _player!.state.track.audio.id;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -676,7 +929,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             padding: const EdgeInsets.symmetric(vertical: 12),
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                 child: Text(
                   isSubtitle ? 'Subtitles' : 'Audio Tracks',
                   style: const TextStyle(
@@ -691,10 +945,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   leading: const Icon(Icons.subtitles_off_outlined),
                   title: const Text('Off'),
                   trailing: activeId == 'no'
-                      ? const Icon(Icons.check_rounded, color: NatColors.netflixRed)
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: NatColors.netflixRed,
+                        )
                       : null,
                   onTap: () {
-                    _player.setSubtitleTrack(SubtitleTrack.no());
+                    _player!.setSubtitleTrack(SubtitleTrack.no());
                     Navigator.pop(ctx);
                   },
                 ),
@@ -740,9 +997,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       : null,
                   onTap: () {
                     if (isSubtitle) {
-                      _player.setSubtitleTrack(track as SubtitleTrack);
+                      _player!.setSubtitleTrack(track as SubtitleTrack);
                     } else {
-                      _player.setAudioTrack(track as AudioTrack);
+                      _player!.setAudioTrack(track as AudioTrack);
                     }
                     Navigator.pop(ctx);
                   },
@@ -760,7 +1017,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     const speeds = [1.0, 1.25, 1.5, 2.0, 0.75];
     final nextIdx = (speeds.indexOf(_playbackRate) + 1) % speeds.length;
     final next = speeds[nextIdx];
-    await _player.setRate(next);
+    if (_useNativeExo) {
+      await _exoController?.setSpeed(next);
+    } else {
+      await _player?.setRate(next);
+    }
     setState(() => _playbackRate = next);
     _showToast('${next}x');
   }
@@ -768,10 +1029,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _stopPlaybackAndReport() async {
     if (_reportedStop) return;
     _reportedStop = true;
-    final position = _player.state.position;
+    final position = _position;
     try {
-      await _player.pause();
-      await _player.stop();
+      if (_useNativeExo) {
+        await _exoController?.pause();
+        await _exoController?.stop();
+      } else {
+        await _player?.pause();
+        await _player?.stop();
+      }
     } catch (_) {}
     if (!_isOffline && _api != null && _mediaSourceId.isNotEmpty) {
       unawaited(
@@ -788,7 +1054,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   Future<void> _exitPlayer() async {
     await _stopPlaybackAndReport();
     if (mounted) {
-      ref.invalidate(homeFeedProvider);
       Navigator.of(context).pop();
     }
   }
@@ -800,6 +1065,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _hideControlsTimer?.cancel();
     _gestureToastTimer?.cancel();
     _progressReportTimer?.cancel();
+    _exoSub?.cancel();
     _posSub?.cancel();
     _playingSub?.cancel();
     _tracksSub?.cancel();
@@ -809,7 +1075,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     _playPauseFocus.dispose();
     _audioFocus.dispose();
 
-    final position = _player.state.position;
+    final position = _position;
     if (!_reportedStop &&
         !_isOffline &&
         _api != null &&
@@ -825,7 +1091,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       );
     }
 
-    unawaited(_player.stop().whenComplete(_player.dispose));
+    if (_useNativeExo) {
+      unawaited(_exoController?.stop());
+      _exoController?.dispose();
+    } else if (_player != null) {
+      unawaited(_player!.stop().whenComplete(_player!.dispose));
+    }
     _realtime?.setPlayingVideo(false);
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -840,12 +1111,62 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return hours > 0 ? '$hours:$mins:$secs' : '$mins:$secs';
   }
 
+  Widget _buildSeekBar() {
+    if (_useNativeExo) {
+      return StreamBuilder<ExoPlayerState>(
+        stream: _exoController!.stateStream,
+        initialData: _exoController!.state,
+        builder: (context, snapshot) {
+          final st = snapshot.data ?? _exoController!.state;
+          return _seekBarRow(st.position, st.duration);
+        },
+      );
+    }
+    return StreamBuilder<Duration>(
+      stream: _player!.stream.position,
+      builder: (context, snapshot) {
+        final pos = snapshot.data ?? _player!.state.position;
+        final dur = _player!.state.duration;
+        return _seekBarRow(pos, dur);
+      },
+    );
+  }
+
+  Widget _seekBarRow(Duration pos, Duration dur) {
+    final maxMs =
+        dur.inMilliseconds > 0 ? dur.inMilliseconds.toDouble() : 1.0;
+    final valMs =
+        pos.inMilliseconds.clamp(0, dur.inMilliseconds).toDouble();
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+      child: Row(
+        children: [
+          Text(_formatDuration(pos), style: const TextStyle(fontSize: 12)),
+          Expanded(
+            child: Slider(
+              value: valMs,
+              max: maxMs,
+              activeColor: NatColors.netflixRed,
+              inactiveColor: Colors.white24,
+              onChanged: (v) {
+                _seekTo(Duration(milliseconds: v.round()));
+                _revealControls();
+              },
+            ),
+          ),
+          Text(_formatDuration(dur), style: const TextStyle(fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final remaining = _player.state.duration - _player.state.position;
+    final remaining = _duration - _position;
     final showNextUpBanner = _nextEpisode != null &&
-        _player.state.duration.inSeconds > 60 &&
+        _duration.inSeconds > 60 &&
         remaining.inSeconds <= 25 &&
         remaining.inSeconds >= 0;
 
@@ -876,7 +1197,6 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             onVerticalDragUpdate: (details) {
               final delta = -details.delta.dy * 0.4;
               if (details.localPosition.dx < size.width / 2) {
-                // Left side: brightness dimmer overlay
                 setState(() {
                   _brightnessOverlay =
                       (_brightnessOverlay - delta * 0.01).clamp(0.0, 0.72);
@@ -884,20 +1204,26 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 final pct = ((1.0 - _brightnessOverlay / 0.72) * 100).round();
                 _showToast('Brightness $pct%');
               } else {
-                // Right side: player volume
                 _volume = (_volume + delta).clamp(0.0, 100.0);
-                _player.setVolume(_volume);
+                if (_useNativeExo) {
+                  unawaited(_exoController?.setVolume(_volume / 100.0));
+                } else {
+                  _player?.setVolume(_volume);
+                }
                 _showToast('Volume ${_volume.round()}%');
               }
             },
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Video(
-                  controller: _videoController,
-                  controls: NoVideoControls,
-                  fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
-                ),
+                if (_useNativeExo)
+                  AndroidExoPlayerView(controller: _exoController!)
+                else
+                  Video(
+                    controller: _videoController!,
+                    controls: NoVideoControls,
+                    fit: _fillScreen ? BoxFit.cover : BoxFit.contain,
+                  ),
 
                 // Brightness dimmer overlay for left-side swipe gesture
                 if (_brightnessOverlay > 0.01)
@@ -907,7 +1233,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     ),
                   ),
 
-                if (_loading)
+                if (_loading ||
+                    (_useNativeExo && (_exoController?.state.isBuffering ?? false)))
                   const Center(child: CircularProgressIndicator()),
 
                 if (_error != null)
@@ -964,7 +1291,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     bottom: _showControls ? 116 : 36,
                     child: FilledButton.icon(
                       onPressed: () {
-                        _player.seek(_activeSegment!.end);
+                        _seekTo(_activeSegment!.end);
                         setState(() => _activeSegment = null);
                       },
                       icon: const Icon(Icons.skip_next_rounded),
@@ -1072,20 +1399,37 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                   ),
                                   onPressed: () {
                                     setState(() => _fillScreen = !_fillScreen);
+                                    if (_useNativeExo) {
+                                      unawaited(
+                                        _exoController
+                                            ?.setFillScreen(_fillScreen),
+                                      );
+                                    }
                                     _showToast(
-                                      _fillScreen ? 'Fill Screen' : 'Original Fit',
+                                      _fillScreen
+                                          ? 'Fill Screen'
+                                          : 'Original Fit',
                                     );
                                   },
                                 ),
-                                if (Platform.isAndroid)
-                                  TextButton(
-                                    onPressed: _toggleDecoderMode,
+                                if (_useNativeExo)
+                                  Container(
+                                    margin: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                    ),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
                                     child: Text(
-                                      _useSoftwareDecoder ? 'SW' : 'HW',
-                                      style: TextStyle(
-                                        color: _useSoftwareDecoder
-                                            ? NatColors.warning
-                                            : Colors.white,
+                                      _isTranscoding ? 'HW · HLS' : 'HW',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11,
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
@@ -1121,12 +1465,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                                 autofocus: true,
                                 iconSize: 58,
                                 icon: Icon(
-                                  _player.state.playing
+                                  _isPlaying
                                       ? Icons.pause_circle_filled_rounded
                                       : Icons.play_circle_fill_rounded,
                                 ),
                                 onPressed: () {
-                                  _player.playOrPause();
+                                  _playOrPause();
                                   _revealControls();
                                 },
                               ),
@@ -1139,51 +1483,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                             ],
                           ),
                           const Spacer(),
-                          StreamBuilder<Duration>(
-                            stream: _player.stream.position,
-                            builder: (context, snapshot) {
-                              final pos =
-                                  snapshot.data ?? _player.state.position;
-                              final dur = _player.state.duration;
-                              final maxMs = dur.inMilliseconds > 0
-                                  ? dur.inMilliseconds.toDouble()
-                                  : 1.0;
-                              final valMs = pos.inMilliseconds
-                                  .clamp(0, dur.inMilliseconds)
-                                  .toDouble();
-
-                              return Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                                child: Row(
-                                  children: [
-                                    Text(
-                                      _formatDuration(pos),
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    Expanded(
-                                      child: Slider(
-                                        value: valMs,
-                                        max: maxMs,
-                                        activeColor: NatColors.netflixRed,
-                                        inactiveColor: Colors.white24,
-                                        onChanged: (v) {
-                                          _player.seek(
-                                            Duration(milliseconds: v.round()),
-                                          );
-                                          _revealControls();
-                                        },
-                                      ),
-                                    ),
-                                    Text(
-                                      _formatDuration(dur),
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
+                          _buildSeekBar(),
                         ],
                       ),
                     ),

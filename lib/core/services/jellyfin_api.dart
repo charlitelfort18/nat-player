@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import '../models/jellyfin_models.dart';
 import '../models/server_config.dart';
+import 'device_capabilities.dart';
 
 class JellyfinAuthResult {
   const JellyfinAuthResult({
@@ -329,38 +330,44 @@ class JellyfinApi {
   }
 
   Future<JellyfinPlaybackInfo> getPlaybackInfo(String itemId) async {
+    final Map<String, dynamic> deviceProfile;
+    if (Platform.isAndroid) {
+      final caps = await DeviceCapabilitiesService.getAndroidCapabilities();
+      deviceProfile = caps.toJellyfinDeviceProfile();
+    } else {
+      deviceProfile = {
+        'Name': 'NAT Player (libmpv)',
+        'MaxStreamingBitrate': 120000000,
+        'DirectPlayProfiles': [
+          {'Type': 'Video'},
+          {'Type': 'Audio'},
+        ],
+        'TranscodingProfiles': [
+          {
+            'Container': 'ts',
+            'Type': 'Video',
+            'VideoCodec': 'h264',
+            'AudioCodec': 'aac,mp3',
+            'Protocol': 'hls',
+            'Context': 'Streaming',
+          },
+        ],
+        'SubtitleProfiles': [
+          {'Format': 'srt', 'Method': 'External'},
+          {'Format': 'ass', 'Method': 'External'},
+          {'Format': 'ssa', 'Method': 'External'},
+          {'Format': 'vtt', 'Method': 'External'},
+          {'Format': 'subrip', 'Method': 'External'},
+          {'Format': 'pgssub', 'Method': 'Embed'},
+          {'Format': 'dvdsub', 'Method': 'Embed'},
+        ],
+      };
+    }
+
     final resp = await _dio.post<Map<String, dynamic>>(
       '$_baseUrl/Items/$itemId/PlaybackInfo',
       queryParameters: {'UserId': _userId},
-      data: {
-        'DeviceProfile': {
-          'Name': 'NAT Player (libmpv)',
-          'MaxStreamingBitrate': 120000000,
-          'DirectPlayProfiles': [
-            {'Type': 'Video'},
-            {'Type': 'Audio'},
-          ],
-          'TranscodingProfiles': [
-            {
-              'Container': 'ts',
-              'Type': 'Video',
-              'VideoCodec': 'h264',
-              'AudioCodec': 'aac,mp3',
-              'Protocol': 'hls',
-              'Context': 'Streaming',
-            },
-          ],
-          'SubtitleProfiles': [
-            {'Format': 'srt', 'Method': 'External'},
-            {'Format': 'ass', 'Method': 'External'},
-            {'Format': 'ssa', 'Method': 'External'},
-            {'Format': 'vtt', 'Method': 'External'},
-            {'Format': 'subrip', 'Method': 'External'},
-            {'Format': 'pgssub', 'Method': 'Embed'},
-            {'Format': 'dvdsub', 'Method': 'Embed'},
-          ],
-        },
-      },
+      data: {'DeviceProfile': deviceProfile},
       options: Options(headers: _headers),
     );
     return JellyfinPlaybackInfo.fromJson(resp.data ?? const {});

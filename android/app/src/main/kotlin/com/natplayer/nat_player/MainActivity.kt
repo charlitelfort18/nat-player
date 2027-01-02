@@ -10,10 +10,32 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     companion object {
         private const val UPDATER_CHANNEL = "com.natplayer.nat_player/updater"
+        private const val CAPABILITIES_CHANNEL = "com.natplayer.nat_player/device_capabilities"
+        private const val EXO_VIEW_TYPE = "nat_exo_player_view"
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // Register native Media3 / ExoPlayer SurfaceView PlatformView
+        flutterEngine
+            .platformViewsController
+            .registry
+            .registerViewFactory(
+                EXO_VIEW_TYPE,
+                NatExoPlayerViewFactory(flutterEngine.dartExecutor.binaryMessenger),
+            )
+
+        // Expose hardware MediaCodecList capabilities for Jellyfin DeviceProfile
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CAPABILITIES_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "getCapabilities") {
+                    result.success(DeviceCapabilitiesProbe.getCapabilities())
+                } else {
+                    result.notImplemented()
+                }
+            }
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, UPDATER_CHANNEL)
             .setMethodCallHandler { call, result ->
                 if (call.method == "installApk") {
