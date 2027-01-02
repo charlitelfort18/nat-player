@@ -7,6 +7,7 @@ import '../providers/session_provider.dart';
 class ArrQueueItem {
   const ArrQueueItem({
     required this.id,
+    required this.queueIds,
     required this.title,
     required this.source,
     required this.status,
@@ -16,6 +17,7 @@ class ArrQueueItem {
   });
 
   final int id;
+  final List<int> queueIds;
   final String title;
   final String source; // 'Sonarr' or 'Radarr'
   final String status;
@@ -138,8 +140,13 @@ class ArrApi {
       return grouped.values.map((group) {
         final first = group.first;
         final cleanTitle = _cleanQueueTitle(first, group.length, source);
+        final ids = group
+            .map((r) => (r['id'] as num?)?.toInt() ?? 0)
+            .where((id) => id > 0)
+            .toList();
         return ArrQueueItem(
           id: (first['id'] as num?)?.toInt() ?? 0,
+          queueIds: ids,
           title: cleanTitle,
           source: source,
           status: first['status'] as String? ?? 'downloading',
@@ -150,6 +157,37 @@ class ArrApi {
       }).toList();
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// Cancels an active Sonarr or Radarr download and removes it from the download client.
+  Future<void> cancelQueueItem(ArrQueueItem item) async {
+    final isSonarr = item.source == 'Sonarr';
+    final url = isSonarr ? sonarrUrl : radarrUrl;
+    final apiKey = isSonarr ? sonarrApiKey : radarrApiKey;
+    if (url.isEmpty || apiKey.isEmpty) {
+      throw Exception('${item.source} is not configured.');
+    }
+    final ids = item.queueIds.isNotEmpty ? item.queueIds : [item.id];
+    if (ids.length > 1) {
+      await _dio.delete<void>(
+        '$url/api/v3/queue/bulk',
+        queryParameters: {
+          'removeFromClient': true,
+          'blocklist': false,
+        },
+        data: {'ids': ids},
+        options: Options(headers: {'X-Api-Key': apiKey}),
+      );
+    } else if (ids.isNotEmpty) {
+      await _dio.delete<void>(
+        '$url/api/v3/queue/${ids.first}',
+        queryParameters: {
+          'removeFromClient': true,
+          'blocklist': false,
+        },
+        options: Options(headers: {'X-Api-Key': apiKey}),
+      );
     }
   }
 

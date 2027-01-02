@@ -17,11 +17,17 @@ class SessionNotifier extends AsyncNotifier<ServerConfig?> {
     if (local != null &&
         local.isJellyfinConnected &&
         (!local.seerrUrl.trim().isNotEmpty || !local.hasArrConfigured)) {
-      final synced = await _pullFromJellyfin(local, forceOverwrite: false);
-      if (synced != local) {
-        await storage.saveConfig(synced);
-        return synced;
-      }
+      // Sync Seerr/Sonarr/Radarr prefs in the background so boot is instant
+      // and a transient network/storage error can never kick the user to Login.
+      Future<void>(() async {
+        try {
+          final synced = await _pullFromJellyfin(local, forceOverwrite: false);
+          if (synced != local) {
+            await storage.saveConfig(synced);
+            state = AsyncData(synced);
+          }
+        } catch (_) {}
+      });
     }
     return local;
   }

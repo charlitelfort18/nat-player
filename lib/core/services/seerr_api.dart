@@ -201,6 +201,14 @@ class SeerrApi {
     return SeerrRequestRecord.fromJson(resp.data ?? const {});
   }
 
+  /// Cancels/deletes an existing Seerr request by its request ID.
+  Future<void> deleteRequest(int requestId) async {
+    await _dio.delete<void>(
+      '$_baseUrl/api/v1/request/$requestId',
+      options: Options(headers: _headers),
+    );
+  }
+
   Future<List<SeerrRequestRecord>> getRequests({
     int take = 25,
     String filter = 'all',
