@@ -39,20 +39,21 @@ jobs:
           flutter test
 
       - name: Configure persistent Android release keystore
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_B64" | base64 -d > android/app/natplayer-release.jks
-          cat <<EOF > android/key.properties
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/natplayer-release.jks
+            cat <<EOF > android/key.properties
           storePassword=$STORE_PASS
           keyPassword=$KEY_PASS
           keyAlias=$KEY_ALIAS
           storeFile=natplayer-release.jks
           EOF
+          fi
 
       - name: Build Release APK
         run: flutter build apk --release --build-name=2.4.1 --build-number=${{ github.run_number }}
