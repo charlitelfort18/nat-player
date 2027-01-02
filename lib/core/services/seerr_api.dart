@@ -159,6 +159,26 @@ class SeerrApi {
     return SeerrMediaDetail.fromJson(resp.data ?? const {}, 'tv');
   }
 
+  /// Fetches episode titles, summaries, and thumbnails for a TV season from Seerr/TMDB.
+  Future<List<SeerrEpisode>> getTvSeasonEpisodes(
+    int tmdbId,
+    int seasonNumber,
+  ) async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '$_baseUrl/api/v1/tv/$tmdbId/season/$seasonNumber',
+        options: Options(headers: _headers),
+      );
+      final raw = resp.data?['episodes'] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<String, dynamic>>()
+          .map(SeerrEpisode.fromJson)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   /// Submits a background request to Seerr (which connects to Radarr or Sonarr).
   Future<SeerrRequestRecord> createRequest({
     required String mediaType, // 'movie' or 'tv'

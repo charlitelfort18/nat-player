@@ -189,6 +189,42 @@ class SeerrMediaDetail {
   }
 }
 
+class SeerrEpisode {
+  const SeerrEpisode({
+    required this.episodeNumber,
+    required this.seasonNumber,
+    required this.name,
+    this.overview,
+    this.airDate,
+    this.stillPath,
+  });
+
+  final int episodeNumber;
+  final int seasonNumber;
+  final String name;
+  final String? overview;
+  final String? airDate;
+  final String? stillPath;
+
+  String get code =>
+      'S${seasonNumber.toString().padLeft(2, '0')}E${episodeNumber.toString().padLeft(2, '0')}';
+
+  String? get stillUrl => stillPath == null || stillPath!.isEmpty
+      ? null
+      : 'https://image.tmdb.org/t/p/w400$stillPath';
+
+  factory SeerrEpisode.fromJson(Map<String, dynamic> json) {
+    return SeerrEpisode(
+      episodeNumber: (json['episodeNumber'] as num?)?.toInt() ?? 0,
+      seasonNumber: (json['seasonNumber'] as num?)?.toInt() ?? 0,
+      name: json['name'] as String? ?? 'Episode',
+      overview: json['overview'] as String?,
+      airDate: json['airDate'] as String?,
+      stillPath: json['stillPath'] as String?,
+    );
+  }
+}
+
 class SeerrRequestRecord {
   const SeerrRequestRecord({
     required this.id,

@@ -14,6 +14,7 @@ import '../../core/providers/jellyfin_providers.dart';
 import '../../core/providers/session_provider.dart';
 import '../../core/services/download_service.dart';
 import '../../core/services/jellyfin_api.dart';
+import '../../core/services/jellyfin_realtime.dart';
 
 class PlayerScreen extends ConsumerStatefulWidget {
   const PlayerScreen({
@@ -38,6 +39,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
   late final Player _player;
   late final VideoController _videoController;
   JellyfinApi? _api;
+  JellyfinRealtimeService? _realtime;
 
   final FocusNode _rootFocus = FocusNode(debugLabel: 'PlayerRoot');
   final FocusNode _playPauseFocus = FocusNode(debugLabel: 'PlayerPlayPause');
@@ -80,6 +82,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _api = ref.read(jellyfinApiProvider);
+    _realtime = ref.read(jellyfinRealtimeProvider);
+    _realtime?.setPlayingVideo(true);
     _player = Player(
       configuration: PlayerConfiguration(
         // 24 MB on Android/Fire TV prevents Fire OS OOM kills during 4K/seek;
@@ -230,10 +234,34 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         preferDirectPlay: config.preferDirectPlay,
       );
 
+      // Apply Android/Fire TV decoder properties AFTER VideoController finishes
+      // initializing so media_kit_video doesn't overwrite hwdec back to mediacodec.
+      // Auto-select Software decoding for 10-bit HEVC / Dolby Vision encodes on
+      // Firestick to permanently eliminate green horizontal stride lines.
+      if (Platform.isAndroid && _player.platform is NativePlayer) {
+        await _videoController.platform.future;
+        final native = _player.platform as NativePlayer;
+        final vStream =
+            source.videoStreams.isNotEmpty ? source.videoStreams.first : null;
+        final profile = (vStream?.profile ?? '').toLowerCase();
+        final range =
+            '${vStream?.videoRangeType ?? ''} ${vStream?.videoRange ?? ''}'
+                .toLowerCase();
+        final is10BitOrDv = profile.contains('10') ||
+            range.contains('dovi') ||
+            range.contains('dolby') ||
+            range.contains('hdr');
+        if (is10BitOrDv) {
+          _useSoftwareDecoder = true;
+          await native.setProperty('hwdec', 'no');
+        } else {
+          await native.setProperty('hwdec', 'mediacodec-copy');
+        }
+      }
+
       final startPos = widget.item.resumePosition.inSeconds > 5
           ? widget.item.resumePosition
           : null;
-      if (startPos != null) _didInitialSeek = true;
 
       // Silent HLS transcode fallback if Direct Play encounters a stream error
       _errorSub = _player.stream.error.listen((errMsg) async {
@@ -275,11 +303,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 
       _posSub = _player.stream.position.listen((pos) {
         if (_isDisposed) return;
+        // If libmpv honored Media(start:), pos is already near startPos;
+        // otherwise perform a single fallback seek once duration is known.
         if (!_didInitialSeek &&
-            widget.item.resumePosition.inSeconds > 5 &&
+            startPos != null &&
             _player.state.duration > Duration.zero) {
           _didInitialSeek = true;
-          _player.seek(widget.item.resumePosition);
+          if ((pos - startPos).abs().inSeconds > 8) {
+            _player.seek(startPos);
+          }
         }
 
         MediaSegment? matched;
@@ -794,6 +826,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     }
 
     unawaited(_player.stop().whenComplete(_player.dispose));
+    _realtime?.setPlayingVideo(false);
     WakelockPlus.disable();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);

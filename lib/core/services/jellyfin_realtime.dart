@@ -13,8 +13,8 @@ import 'app_logger.dart';
 import 'arr_api.dart';
 
 /// Keeps NAT Player in sync with Jellyfin, Seerr, and Sonarr/Radarr via:
-/// 1. Native Jellyfin WebSocket (/socket) with auth header + SessionsStart
-/// 2. Automatic 30-second foreground refresh fallback (works even if reverse proxy blocks WS)
+/// 1. Native Jellyfin WebSocket (/socket) with auth header + SessionsStart (instant push)
+/// 2. Automatic 15-second foreground refresh fallback (works even if reverse proxy blocks WS)
 /// 3. Instant refresh when returning to the app (AppLifecycleState.resumed)
 /// 4. Delayed multi-stage refresh (+3s, +8s, +16s) right after deleting or requesting media
 class JellyfinRealtimeService with WidgetsBindingObserver {
@@ -31,9 +31,19 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
   ServerConfig? _activeConfig;
   bool _disposed = false;
   bool _isForeground = true;
+  bool _isPlayingVideo = false;
   String? lastWsError;
 
   bool get isWebSocketConnected => _socket != null;
+
+  /// Pauses 15s background polling during video playback so Firestick/iOS CPU & network
+  /// stay 100% dedicated to smooth playback, then refreshes immediately on exit.
+  void setPlayingVideo(bool playing) {
+    _isPlayingVideo = playing;
+    if (!playing && !_disposed && _isForeground) {
+      refreshAll();
+    }
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -68,8 +78,10 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
 
   void _startForegroundPolling() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (_disposed || !_isForeground || _activeConfig == null) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_disposed || !_isForeground || _isPlayingVideo || _activeConfig == null) {
+        return;
+      }
       refreshAll();
     });
   }
@@ -80,10 +92,34 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
     _ref.invalidate(homeFeedProvider);
     _ref.invalidate(librariesProvider);
     _ref.invalidate(libraryItemsProvider);
+    _ref.invalidate(itemDetailsProvider);
+    _ref.invalidate(seriesSeasonsProvider);
+    _ref.invalidate(seasonEpisodesProvider);
     _ref.invalidate(seerrDiscoverProvider);
+    _ref.invalidate(seerrDetailProvider);
+    _ref.invalidate(seerrSeasonEpisodesProvider);
     _ref.invalidate(seerrRequestsProvider);
     _ref.invalidate(arrDiskSpaceProvider);
     _ref.invalidate(arrQueueProvider);
+  }
+
+  /// User-triggered refresh (sidebar / toolbar / Settings button):
+  /// 1. Reconnects the Jellyfin WebSocket if disconnected
+  /// 2. Asks Jellyfin server to scan for new/deleted files (non-fatal if non-admin)
+  /// 3. Immediately refreshes all UI providers + follows up in +4s after server scan
+  Future<void> manualRefresh() async {
+    if (_disposed) return;
+    AppLogger.instance.log('SYNC', 'Manual refresh triggered by user');
+    if (_socket == null && _activeConfig != null) {
+      unawaited(_openSocket());
+    }
+    try {
+      await _ref.read(jellyfinApiProvider)?.triggerLibraryRefresh();
+    } catch (_) {}
+    refreshAll();
+    Timer(const Duration(seconds: 4), () {
+      if (!_disposed) refreshAll();
+    });
   }
 
   /// Schedules staged refreshes (+3s, +8s, +16s) after a delete or request,
@@ -121,7 +157,7 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
         uri,
         headers: {
           'Authorization':
-              'MediaBrowser Client="NAT Player", Device="Mobile/TV", DeviceId="${config.deviceId}", Version="2.2.0", Token="${config.jellyfinAccessToken}"',
+              'MediaBrowser Client="NAT Player", Device="Mobile/TV", DeviceId="${config.deviceId}", Version="2.6.0", Token="${config.jellyfinAccessToken}"',
         },
       ).timeout(const Duration(seconds: 10));
       if (_disposed) {
@@ -138,7 +174,7 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
       } catch (_) {}
 
       _keepAliveTimer?.cancel();
-      _keepAliveTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _keepAliveTimer = Timer.periodic(const Duration(seconds: 15), (_) {
         try {
           _socket?.add(jsonEncode({'MessageType': 'KeepAlive'}));
         } catch (_) {}
@@ -159,7 +195,7 @@ class JellyfinRealtimeService with WidgetsBindingObserver {
       );
     } catch (e) {
       lastWsError = '$e';
-      AppLogger.instance.log('WS', 'WebSocket connect failed (using 30s fallback): $e');
+      AppLogger.instance.log('WS', 'WebSocket connect failed (using 15s fallback): $e');
       _scheduleReconnect();
     }
   }

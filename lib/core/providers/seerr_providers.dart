@@ -85,3 +85,11 @@ final seerrRecommendationsProvider = FutureProvider.family<
     tmdbId: args.tmdbId,
   );
 });
+
+final seerrSeasonEpisodesProvider = FutureProvider.family<
+    List<SeerrEpisode>,
+    ({int tmdbId, int seasonNumber})>((ref, args) async {
+  final api = ref.watch(seerrApiProvider);
+  if (api == null) return const [];
+  return api.getTvSeasonEpisodes(args.tmdbId, args.seasonNumber);
+});

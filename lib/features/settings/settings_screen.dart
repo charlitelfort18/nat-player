@@ -1028,11 +1028,19 @@ class _ConnectionDiagnosticsCardState
                   label: const Text('Test All Connections'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () {
-                    ref.read(jellyfinRealtimeProvider).refreshAll();
+                  onPressed: () async {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Library refreshed!')),
+                      const SnackBar(
+                        content: Text('Refreshing library & requests...'),
+                        duration: Duration(seconds: 2),
+                      ),
                     );
+                    await ref.read(jellyfinRealtimeProvider).manualRefresh();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Library & requests refreshed!')),
+                      );
+                    }
                   },
                   icon: const Icon(Icons.refresh_rounded, size: 16),
                   label: const Text('Refresh Library Now'),
