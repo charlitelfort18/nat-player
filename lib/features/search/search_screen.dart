@@ -9,6 +9,7 @@ import '../../core/models/seerr_models.dart';
 import '../../core/providers/jellyfin_providers.dart';
 import '../../core/providers/seerr_providers.dart';
 import '../../core/providers/session_provider.dart';
+import '../../core/services/tv_companion_server.dart';
 import '../../widgets/media_poster_card.dart';
 import '../../widgets/media_row.dart';
 import '../../widgets/tv_text_field.dart';
@@ -29,6 +30,16 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    final pending = ref.read(tvRemoteCommandProvider)?.searchQuery;
+    if (pending != null && pending.isNotEmpty) {
+      _controller.text = pending;
+      _query = pending;
+    }
+  }
+
+  @override
   void dispose() {
     _debounce?.cancel();
     _controller.dispose();
@@ -44,6 +55,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<TvRemoteCommand?>(tvRemoteCommandProvider, (_, cmd) {
+      final q = cmd?.searchQuery;
+      if (q != null && mounted) {
+        _controller.text = q;
+        setState(() => _query = q);
+      }
+    });
     final config = ref.watch(sessionProvider).asData?.value;
     final jfApi = ref.watch(jellyfinApiProvider);
     final seerrApi = ref.watch(seerrApiProvider);

@@ -105,9 +105,13 @@ class ServerConfig {
   String get normalizedRadarrUrl => _trimTrailingSlash(radarrUrl);
 
   static String _trimTrailingSlash(String url) {
-    final trimmed = url.trim();
-    if (trimmed.endsWith('/')) {
-      return trimmed.substring(0, trimmed.length - 1);
+    var trimmed = url.trim();
+    if (trimmed.isEmpty) return '';
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      trimmed = 'https://$trimmed';
+    }
+    while (trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
     }
     return trimmed;
   }

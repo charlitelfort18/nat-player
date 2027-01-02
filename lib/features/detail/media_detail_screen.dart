@@ -91,27 +91,37 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
       );
     }
 
-    // Resolve default Play/Resume episode for Series so Show Details always has a primary Play CTA
+    // Resolve default Play/Resume episode for Series (skip missing/virtual episodes & Specials)
     JellyfinItem? seriesPlayTarget;
     if (item.isSeries) {
       final seasons = ref.watch(seriesSeasonsProvider(item.id)).asData?.value;
       if (seasons != null && seasons.isNotEmpty) {
-        final activeSeasonId = _selectedSeasonId ?? seasons.first.id;
+        final preferredSeason = seasons.firstWhere(
+          (s) => s.id == _selectedSeasonId,
+          orElse: () => seasons.firstWhere(
+            (s) => s.isAvailable && (s.indexNumber ?? 1) > 0,
+            orElse: () => seasons.firstWhere(
+              (s) => (s.indexNumber ?? 1) > 0,
+              orElse: () => seasons.first,
+            ),
+          ),
+        );
         final eps = ref
             .watch(
               seasonEpisodesProvider((
                 seriesId: item.id,
-                seasonId: activeSeasonId,
+                seasonId: preferredSeason.id,
               )),
             )
             .asData
             ?.value;
-        if (eps != null && eps.isNotEmpty) {
-          seriesPlayTarget = eps.firstWhere(
+        final playable = eps?.where((e) => e.isAvailable).toList() ?? const [];
+        if (playable.isNotEmpty) {
+          seriesPlayTarget = playable.firstWhere(
             (e) => e.resumePosition.inSeconds > 10,
-            orElse: () => eps.firstWhere(
+            orElse: () => playable.firstWhere(
               (e) => !e.isPlayed,
-              orElse: () => eps.first,
+              orElse: () => playable.first,
             ),
           );
         }
@@ -939,80 +949,81 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
         ? (ref.read(seriesSeasonsProvider(item.id)).asData?.value ??
             const <JellyfinItem>[])
         : const <JellyfinItem>[];
-    JellyfinItem? activeSeason;
-    if (seasons.isNotEmpty) {
-      activeSeason = seasons.firstWhere(
-        (s) => s.id == _selectedSeasonId,
-        orElse: () => seasons.first,
-      );
-    }
+    // List every real, available season (skip missing/virtual seasons & Specials)
+    final deletableSeasons = seasons
+        .where((s) => s.isAvailable && (s.indexNumber ?? 1) > 0)
+        .toList();
 
     final choice = await showModalBottomSheet<String>(
       context: context,
       backgroundColor: NatColors.surface,
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: ListView(
+          shrinkWrap: true,
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                child: Text(
-                  'Free Up Space — ${item.name}',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                  ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              child: Text(
+                'Free Up Space — ${item.name}',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              const Divider(height: 1, color: NatColors.border),
-              if (item.isSeries && activeSeason != null)
-                ListTile(
+            ),
+            const Divider(height: 1, color: NatColors.border),
+            if (item.isSeries)
+              ...deletableSeasons.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final s = entry.value;
+                final sNum = s.indexNumber ?? 1;
+                return ListTile(
+                  autofocus: idx == 0,
                   leading: const Icon(
                     Icons.auto_delete_outlined,
                     color: NatColors.warning,
                   ),
-                  title: Text('Delete ${activeSeason.name} Only (Keep Monitored)'),
+                  title: Text('Delete ${s.name} Only (Keep Monitored)'),
                   subtitle: const Text(
-                    'Deletes this season\'s files & unmonitors it, while keeping the show monitored for future seasons.',
+                    'Deletes this season\'s files & unmonitors it; show stays monitored for future seasons.',
                   ),
-                  onTap: () => Navigator.pop(ctx, 'season_keep'),
-                ),
-              if (item.isSeries)
-                ListTile(
-                  leading: const Icon(
-                    Icons.cleaning_services_rounded,
-                    color: NatColors.warning,
-                  ),
-                  title: const Text(
-                    'Delete All Downloaded Episodes (Keep Monitored)',
-                  ),
-                  subtitle: const Text(
-                    'Frees up space now, but Sonarr will still auto-download upcoming new seasons.',
-                  ),
-                  onTap: () => Navigator.pop(ctx, 'all_keep'),
-                ),
+                  onTap: () => Navigator.pop(ctx, 'season:$sNum:${s.name}'),
+                );
+              }),
+            if (item.isSeries)
               ListTile(
+                autofocus: deletableSeasons.isEmpty,
                 leading: const Icon(
-                  Icons.delete_forever_rounded,
-                  color: NatColors.danger,
+                  Icons.cleaning_services_rounded,
+                  color: NatColors.warning,
                 ),
-                title: Text(
-                  item.isSeries
-                      ? 'Delete Whole Show & Unmonitor'
-                      : 'Delete Movie & Unmonitor',
-                  style: const TextStyle(color: NatColors.danger),
+                title: const Text(
+                  'Delete All Downloaded Episodes (Keep Monitored)',
                 ),
-                subtitle: Text(
-                  'Removes files from disk and deletes from ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+                subtitle: const Text(
+                  'Frees up space now, but Sonarr will still auto-download upcoming new seasons.',
                 ),
-                onTap: () => Navigator.pop(ctx, 'delete_all'),
+                onTap: () => Navigator.pop(ctx, 'all_keep'),
               ),
-            ],
-          ),
+            ListTile(
+              autofocus: !item.isSeries,
+              leading: const Icon(
+                Icons.delete_forever_rounded,
+                color: NatColors.danger,
+              ),
+              title: Text(
+                item.isSeries
+                    ? 'Delete Whole Show & Unmonitor'
+                    : 'Delete Movie & Unmonitor',
+                style: const TextStyle(color: NatColors.danger),
+              ),
+              subtitle: Text(
+                'Removes files from disk and deletes from ${item.isSeries ? 'Sonarr' : 'Radarr'}.',
+              ),
+              onTap: () => Navigator.pop(ctx, 'delete_all'),
+            ),
+          ],
         ),
       ),
     );
@@ -1023,15 +1034,17 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
       var message = '';
       var shouldPop = false;
 
-      if (choice == 'season_keep' && activeSeason != null) {
-        final seasonNum = activeSeason.indexNumber ?? 1;
+      if (choice.startsWith('season:')) {
+        final parts = choice.split(':');
+        final seasonNum = int.tryParse(parts[1]) ?? 1;
+        final seasonName = parts.length > 2 ? parts.sublist(2).join(':') : 'Season $seasonNum';
         final count = await arrApi.deleteSeasonKeepShowMonitored(
           tmdbId: item.tmdbId,
           title: item.name,
           seasonNumber: seasonNum,
         );
         message = count >= 0
-            ? 'Deleted $count file(s) from ${activeSeason.name}. Show stays monitored for future seasons!'
+            ? 'Deleted $count file(s) from $seasonName. Show stays monitored for future seasons!'
             : 'Could not find "${item.name}" in Sonarr.';
       } else if (choice == 'all_keep') {
         final count = await arrApi.deleteAllEpisodesKeepShowMonitored(
@@ -1083,7 +1096,7 @@ class _MediaDetailScreenState extends ConsumerState<MediaDetailScreen> {
   }
 }
 
-class _TrackChip extends StatelessWidget {
+class _TrackChip extends StatefulWidget {
   const _TrackChip({
     required this.icon,
     required this.label,
@@ -1095,33 +1108,70 @@ class _TrackChip extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_TrackChip> createState() => _TrackChipState();
+}
+
+class _TrackChipState extends State<_TrackChip> {
+  bool _focused = false;
+
+  @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: NatColors.surfaceElevated,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: NatColors.border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: NatColors.textSecondary),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+    return Focus(
+      onFocusChange: (f) => setState(() => _focused = f),
+      onKeyEvent: (_, event) {
+        if (event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
+          widget.onTap();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _focused ? 1.05 : 1.0,
+          duration: const Duration(milliseconds: 120),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _focused
+                  ? Colors.white.withValues(alpha: 0.2)
+                  : NatColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _focused ? Colors.white : NatColors.border,
+                width: _focused ? 2.5 : 1,
+              ),
             ),
-            const SizedBox(width: 4),
-            const Icon(
-              Icons.arrow_drop_down_rounded,
-              size: 18,
-              color: NatColors.textSecondary,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  widget.icon,
+                  size: 16,
+                  color: _focused ? Colors.white : NatColors.textSecondary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: _focused ? Colors.white : NatColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  Icons.arrow_drop_down_rounded,
+                  size: 18,
+                  color: _focused ? Colors.white : NatColors.textSecondary,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -1181,7 +1231,14 @@ class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
         if (seasons.isEmpty) {
           return const SliverToBoxAdapter(child: SizedBox.shrink());
         }
-        final activeSeasonId = widget.selectedSeasonId ?? seasons.first.id;
+        final defaultSeason = seasons.firstWhere(
+          (s) => s.isAvailable && (s.indexNumber ?? 1) > 0,
+          orElse: () => seasons.firstWhere(
+            (s) => (s.indexNumber ?? 1) > 0,
+            orElse: () => seasons.first,
+          ),
+        );
+        final activeSeasonId = widget.selectedSeasonId ?? defaultSeason.id;
         final episodesAsync = ref.watch(
           seasonEpisodesProvider((
             seriesId: widget.seriesId,
@@ -1212,6 +1269,7 @@ class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
                       return _SeasonPill(
                         label: season.name,
                         selected: season.id == activeSeasonId,
+                        available: season.isAvailable,
                         onSelect: () => widget.onSelectSeason(season.id),
                         onDown: () {
                           if (_firstEpisodeFocus.canRequestFocus) {
@@ -1241,125 +1299,184 @@ class _SeriesEpisodesSliverState extends ConsumerState<_SeriesEpisodesSliver> {
                       separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         final ep = episodes[index];
+                        final isMissing = ep.isMissing;
                         final isDl = downloads.isDownloaded(ep.id);
                         final dlPct = downloads.progressFor(ep.id);
                         return FocusableCard(
                           focusNode: index == 0 ? _firstEpisodeFocus : null,
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => PlayerScreen(
-                                item: ep,
-                                offlineDownload: downloads.findById(ep.id),
+                          onTap: () {
+                            if (isMissing) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    '${ep.episodeCode ?? ep.name} is not downloaded on your server.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => PlayerScreen(
+                                  item: ep,
+                                  offlineDownload: downloads.findById(ep.id),
+                                ),
                               ),
-                            ),
-                          ),
-                          child: Container(
-                            color: NatColors.surface,
-                            padding: const EdgeInsets.all(10),
-                            child: Row(
-                              children: [
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: SizedBox(
-                                    width: 136,
-                                    height: 78,
-                                    child: Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        CachedNetworkImage(
-                                          imageUrl: api.primaryImageUrl(
-                                            ep.id,
-                                            maxWidth: 400,
-                                          ),
-                                          fit: BoxFit.cover,
-                                          errorWidget: (_, _, _) => Container(
-                                            color: NatColors.surfaceElevated,
-                                            child: const Icon(Icons.tv_rounded),
-                                          ),
-                                        ),
-                                        if (ep.progressFraction > 0.01)
-                                          Positioned(
-                                            left: 0,
-                                            right: 0,
-                                            bottom: 0,
-                                            child: LinearProgressIndicator(
-                                              value: ep.progressFraction,
-                                              minHeight: 3,
-                                              color: NatColors.netflixRed,
-                                              backgroundColor: Colors.black54,
+                            );
+                          },
+                          child: Opacity(
+                            opacity: isMissing ? 0.5 : 1.0,
+                            child: Container(
+                              color: NatColors.surface,
+                              padding: const EdgeInsets.all(10),
+                              child: Row(
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: SizedBox(
+                                      width: 136,
+                                      height: 78,
+                                      child: Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          CachedNetworkImage(
+                                            imageUrl: api.primaryImageUrl(
+                                              ep.id,
+                                              maxWidth: 400,
+                                            ),
+                                            fit: BoxFit.cover,
+                                            errorWidget: (_, _, _) => Container(
+                                              color: NatColors.surfaceElevated,
+                                              child: const Icon(Icons.tv_rounded),
                                             ),
                                           ),
+                                          if (ep.progressFraction > 0.01 &&
+                                              !isMissing)
+                                            Positioned(
+                                              left: 0,
+                                              right: 0,
+                                              bottom: 0,
+                                              child: LinearProgressIndicator(
+                                                value: ep.progressFraction,
+                                                minHeight: 3,
+                                                color: NatColors.netflixRed,
+                                                backgroundColor: Colors.black54,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                '${ep.episodeCode ?? ''} · ${ep.name}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: 14,
+                                                ),
+                                              ),
+                                            ),
+                                            if (isMissing)
+                                              Container(
+                                                margin: const EdgeInsets.only(
+                                                  left: 8,
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: NatColors.surfaceElevated,
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                  border: Border.all(
+                                                    color: NatColors.border,
+                                                  ),
+                                                ),
+                                                child: const Text(
+                                                  'Missing',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color:
+                                                        NatColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                        if (ep.overview != null &&
+                                            ep.overview!.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            ep.overview!,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: NatColors.textSecondary,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${ep.episodeCode ?? ''} · ${ep.name}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      if (ep.overview != null &&
-                                          ep.overview!.isNotEmpty) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          ep.overview!,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: NatColors.textSecondary,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                if (widget.showDownload)
-                                  IconButton(
-                                    tooltip: isDl ? 'Downloaded' : 'Download',
-                                    icon: dlPct != null
-                                        ? SizedBox(
-                                            width: 20,
-                                            height: 20,
-                                            child: CircularProgressIndicator(
-                                              value: dlPct,
-                                              strokeWidth: 2,
+                                  if (widget.showDownload && !isMissing)
+                                    IconButton(
+                                      tooltip: isDl ? 'Downloaded' : 'Download',
+                                      icon: dlPct != null
+                                          ? SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(
+                                                value: dlPct,
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : Icon(
+                                              isDl
+                                                  ? Icons.download_done_rounded
+                                                  : Icons.download_outlined,
+                                              color: isDl
+                                                  ? NatColors.success
+                                                  : NatColors.textSecondary,
                                             ),
-                                          )
-                                        : Icon(
-                                            isDl
-                                                ? Icons.download_done_rounded
-                                                : Icons.download_outlined,
-                                            color: isDl
-                                                ? NatColors.success
-                                                : NatColors.textSecondary,
-                                          ),
-                                    onPressed: dlPct != null
-                                        ? null
-                                        : () {
-                                            if (!isDl) {
-                                              ref
-                                                  .read(downloadsProvider
-                                                      .notifier)
-                                                  .downloadItem(ep);
-                                            }
-                                          },
-                                  ),
-                                const Icon(
-                                  Icons.play_circle_outline_rounded,
-                                  color: Colors.white,
-                                  size: 28,
-                                ),
-                              ],
+                                      onPressed: dlPct != null
+                                          ? null
+                                          : () {
+                                              if (!isDl) {
+                                                ref
+                                                    .read(downloadsProvider
+                                                        .notifier)
+                                                    .downloadItem(ep);
+                                              }
+                                            },
+                                    ),
+                                  if (!isMissing)
+                                    const Icon(
+                                      Icons.play_circle_outline_rounded,
+                                      color: Colors.white,
+                                      size: 28,
+                                    )
+                                  else
+                                    const Icon(
+                                      Icons.cloud_off_rounded,
+                                      color: NatColors.textSecondary,
+                                      size: 22,
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
                         );
@@ -1381,12 +1498,14 @@ class _SeasonPill extends StatefulWidget {
     required this.label,
     required this.selected,
     required this.onSelect,
+    this.available,
     this.onDown,
   });
 
   final String label;
   final bool selected;
   final VoidCallback onSelect;
+  final bool? available;
   final bool Function()? onDown;
 
   @override
@@ -1398,6 +1517,7 @@ class _SeasonPillState extends State<_SeasonPill> {
 
   @override
   Widget build(BuildContext context) {
+    final isUnavailable = widget.available == false;
     return Focus(
       onFocusChange: (f) => setState(() => _focused = f),
       onKeyEvent: (_, event) {
@@ -1436,16 +1556,35 @@ class _SeasonPillState extends State<_SeasonPill> {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        widget.selected ? FontWeight.w800 : FontWeight.w600,
-                    color: widget.selected || _focused
-                        ? Colors.white
-                        : NatColors.textSecondary,
-                  ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.available != null)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: widget.available!
+                              ? NatColors.success
+                              : NatColors.textSecondary.withValues(alpha: 0.4),
+                        ),
+                      ),
+                    Text(
+                      widget.label,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight:
+                            widget.selected ? FontWeight.w800 : FontWeight.w600,
+                        color: widget.selected || _focused
+                            ? Colors.white
+                            : (isUnavailable
+                                ? NatColors.textSecondary.withValues(alpha: 0.55)
+                                : NatColors.textSecondary),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 AnimatedContainer(

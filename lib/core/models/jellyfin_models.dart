@@ -197,6 +197,7 @@ class JellyfinItem {
     this.mediaSources = const [],
     this.providerIds = const {},
     this.people = const [],
+    this.locationType,
   });
 
   final String id;
@@ -226,11 +227,14 @@ class JellyfinItem {
   final List<JellyfinMediaSource> mediaSources;
   final Map<String, String> providerIds;
   final List<JellyfinPerson> people;
+  final String? locationType;
 
   bool get isMovie => type == 'Movie';
   bool get isSeries => type == 'Series';
   bool get isSeason => type == 'Season';
   bool get isEpisode => type == 'Episode';
+  bool get isMissing => locationType == 'Virtual';
+  bool get isAvailable => !isMissing;
 
   Duration get duration =>
       Duration(microseconds: (runTimeTicks ?? 0) ~/ 10);
@@ -386,6 +390,7 @@ class JellyfinItem {
           .map(JellyfinPerson.fromJson)
           .where((p) => p.name.isNotEmpty)
           .toList(),
+      locationType: json['LocationType'] as String?,
     );
   }
 }

@@ -81,7 +81,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     _api = ref.read(jellyfinApiProvider);
     _player = Player(
-      configuration: const PlayerConfiguration(bufferSize: 64 * 1024 * 1024),
+      configuration: PlayerConfiguration(
+        // 24 MB on Android/Fire TV prevents Fire OS OOM kills during 4K/seek;
+        // 64 MB on iOS/iPad where RAM is more plentiful.
+        bufferSize: Platform.isAndroid ? 24 * 1024 * 1024 : 64 * 1024 * 1024,
+      ),
     );
     _videoController = VideoController(
       _player,
@@ -91,8 +95,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       ),
     );
 
-    // Fix Fire TV / Android MediaCodec zero-copy stride corruption (green lines)
-    // and ensure crisp native-resolution rendering + HDR tone-mapping.
+    // Fix Fire TV / Android MediaCodec zero-copy stride corruption (green lines),
+    // cap back-buffer memory to stop crashes, and ensure crisp HDR tone-mapping.
     if (Platform.isAndroid && _player.platform is NativePlayer) {
       final native = _player.platform as NativePlayer;
       unawaited(native.setProperty('hwdec', 'mediacodec-copy'));
@@ -100,6 +104,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
       unawaited(native.setProperty('scale', 'bilinear'));
       unawaited(native.setProperty('hdr-compute-peak', 'no'));
       unawaited(native.setProperty('tone-mapping', 'hable'));
+      unawaited(native.setProperty('cache', 'yes'));
+      unawaited(native.setProperty('demuxer-max-bytes', '24MiB'));
+      unawaited(native.setProperty('demuxer-max-back-bytes', '8MiB'));
     }
 
     WakelockPlus.enable();
@@ -223,6 +230,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         preferDirectPlay: config.preferDirectPlay,
       );
 
+      final startPos = widget.item.resumePosition.inSeconds > 5
+          ? widget.item.resumePosition
+          : null;
+      if (startPos != null) _didInitialSeek = true;
+
       // Silent HLS transcode fallback if Direct Play encounters a stream error
       _errorSub = _player.stream.error.listen((errMsg) async {
         if (_isDisposed || _didTryHlsFallback || errMsg.trim().isEmpty) return;
@@ -232,10 +244,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           mediaSourceId: _mediaSourceId,
           playSessionId: _playSessionId,
         );
-        await _player.open(Media(hlsUrl), play: true);
+        await _player.open(Media(hlsUrl, start: startPos), play: true);
       });
 
-      await _player.open(Media(streamUrl), play: true);
+      await _player.open(Media(streamUrl, start: startPos), play: true);
       if (_isDisposed || !mounted) {
         await _player.stop();
         return;
@@ -519,11 +531,108 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     return KeyEventResult.ignored;
   }
 
+  static const _langNames = <String, String>{
+    'en': 'English',
+    'eng': 'English',
+    'fr': 'French',
+    'fre': 'French',
+    'fra': 'French',
+    'es': 'Spanish',
+    'spa': 'Spanish',
+    'ko': 'Korean',
+    'kor': 'Korean',
+    'ja': 'Japanese',
+    'jpn': 'Japanese',
+    'de': 'German',
+    'ger': 'German',
+    'deu': 'German',
+    'it': 'Italian',
+    'ita': 'Italian',
+    'pt': 'Portuguese',
+    'por': 'Portuguese',
+    'zh': 'Chinese',
+    'chi': 'Chinese',
+    'zho': 'Chinese',
+    'ar': 'Arabic',
+    'ara': 'Arabic',
+    'ru': 'Russian',
+    'rus': 'Russian',
+    'hi': 'Hindi',
+    'hin': 'Hindi',
+    'nl': 'Dutch',
+    'dut': 'Dutch',
+    'nld': 'Dutch',
+    'pl': 'Polish',
+    'pol': 'Polish',
+    'tr': 'Turkish',
+    'tur': 'Turkish',
+    'sv': 'Swedish',
+    'swe': 'Swedish',
+    'und': 'Original',
+  };
+
+  String _formatTrackLabel({
+    required String? language,
+    required String? title,
+    required int fallbackIndex,
+    required bool isSubtitle,
+  }) {
+    final langKey = (language ?? '').trim().toLowerCase().split('-').first;
+    final langName = _langNames[langKey] ??
+        (langKey.isNotEmpty ? langKey.toUpperCase() : '');
+
+    // Strip spammy release-group URLs like "www.hackstore.ac" from track titles
+    var cleanTitle = (title ?? '')
+        .replaceAll(RegExp(r'https?://\S+|www\.\S+|\S+\.(ac|com|net|org|tv|cc)\b', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[\[\]\(\)\-_]+'), ' ')
+        .trim();
+
+    final lowerTitle = cleanTitle.toLowerCase();
+    final tags = <String>[];
+    if (lowerTitle.contains('forced') || lowerTitle.contains('forzado')) {
+      tags.add('Forced');
+      cleanTitle = cleanTitle
+          .replaceAll(RegExp(r'\b(forced|forzados?)\b', caseSensitive: false), '')
+          .trim();
+    }
+    if (lowerTitle.contains('sdh') || lowerTitle.contains('cc')) {
+      tags.add('SDH');
+    }
+
+    if (langName.isNotEmpty) {
+      final parts = <String>[
+        langName,
+        ...tags,
+        if (cleanTitle.isNotEmpty &&
+            cleanTitle.toLowerCase() != langName.toLowerCase() &&
+            cleanTitle.length <= 24)
+          cleanTitle,
+      ];
+      return parts.join(' · ');
+    }
+    if (cleanTitle.isNotEmpty) {
+      return tags.isEmpty ? cleanTitle : '$cleanTitle · ${tags.join(' · ')}';
+    }
+    return isSubtitle
+        ? 'Subtitle ${fallbackIndex + 1}'
+        : 'Audio ${fallbackIndex + 1}';
+  }
+
   Future<void> _showTrackPicker({required bool isSubtitle}) async {
     _hideControlsTimer?.cancel();
-    final tracks = isSubtitle
+    final rawTracks = isSubtitle
         ? _player.state.tracks.subtitle
         : _player.state.tracks.audio;
+
+    // Filter out libmpv internal dummy tracks ('auto' and 'no')
+    final tracks = rawTracks.where((t) {
+      final id = isSubtitle ? (t as SubtitleTrack).id : (t as AudioTrack).id;
+      return id != 'auto' && id != 'no';
+    }).toList();
+
+    final activeId = isSubtitle
+        ? _player.state.track.subtitle.id
+        : _player.state.track.audio.id;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -546,9 +655,12 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
               if (isSubtitle)
                 ListTile(
-                  autofocus: true,
+                  autofocus: activeId == 'no' || tracks.isEmpty,
                   leading: const Icon(Icons.subtitles_off_outlined),
                   title: const Text('Off'),
+                  trailing: activeId == 'no'
+                      ? const Icon(Icons.check_rounded, color: NatColors.netflixRed)
+                      : null,
                   onTap: () {
                     _player.setSubtitleTrack(SubtitleTrack.no());
                     Navigator.pop(ctx);
@@ -557,21 +669,43 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ...tracks.asMap().entries.map((entry) {
                 final idx = entry.key;
                 final track = entry.value;
-                final title = isSubtitle
-                    ? ((track as SubtitleTrack).title ??
-                        track.language ??
-                        track.id)
-                    : ((track as AudioTrack).title ??
-                        track.language ??
-                        track.id);
+                final id = isSubtitle
+                    ? (track as SubtitleTrack).id
+                    : (track as AudioTrack).id;
+                final lang = isSubtitle
+                    ? (track as SubtitleTrack).language
+                    : (track as AudioTrack).language;
+                final rawTitle = isSubtitle
+                    ? (track as SubtitleTrack).title
+                    : (track as AudioTrack).title;
+                final label = _formatTrackLabel(
+                  language: lang,
+                  title: rawTitle,
+                  fallbackIndex: idx,
+                  isSubtitle: isSubtitle,
+                );
+                final isSelected = id == activeId;
                 return ListTile(
-                  autofocus: !isSubtitle && idx == 0,
+                  autofocus: isSelected || (!isSubtitle && idx == 0),
                   leading: Icon(
                     isSubtitle
                         ? Icons.subtitles_outlined
                         : Icons.audiotrack_rounded,
+                    color: isSelected ? NatColors.netflixRed : null,
                   ),
-                  title: Text(title.isEmpty ? 'Track' : title),
+                  title: Text(
+                    label,
+                    style: TextStyle(
+                      fontWeight:
+                          isSelected ? FontWeight.w800 : FontWeight.w500,
+                    ),
+                  ),
+                  trailing: isSelected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          color: NatColors.netflixRed,
+                        )
+                      : null,
                   onTap: () {
                     if (isSubtitle) {
                       _player.setSubtitleTrack(track as SubtitleTrack);

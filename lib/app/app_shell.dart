@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/providers/session_provider.dart';
 import '../core/services/arr_api.dart';
 import '../core/services/jellyfin_realtime.dart';
+import '../core/services/tv_companion_server.dart';
 import '../features/auth/profile_picker_screen.dart';
 import '../features/discover/discover_screen.dart';
 import '../features/discover/requests_screen.dart';
@@ -31,6 +32,11 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<TvRemoteCommand?>(tvRemoteCommandProvider, (_, cmd) {
+      if (cmd?.tabIndex != null && mounted) {
+        setState(() => _index = cmd!.tabIndex!);
+      }
+    });
     final realtime = ref.watch(jellyfinRealtimeProvider);
     final config = ref.watch(sessionProvider).asData?.value;
     final queueCount = ref.watch(arrQueueProvider).asData?.value.length ?? 0;

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../app/theme.dart';
 import '../../core/providers/seerr_providers.dart';
@@ -11,6 +12,7 @@ import '../../core/services/app_logger.dart';
 import '../../core/services/arr_api.dart';
 import '../../core/services/jellyfin_realtime.dart';
 import '../../core/services/seerr_api.dart';
+import '../../core/services/tv_companion_server.dart';
 import '../../core/services/update_service.dart';
 import '../../widgets/tv_text_field.dart';
 import '../auth/profile_picker_screen.dart';
@@ -173,8 +175,115 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _openPhoneCompanionQr() async {
+    final companion = ref.read(tvCompanionProvider);
+    final url = await companion.ensureStarted();
+    if (!mounted) return;
+    if (url == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not determine Fire TV local Wi-Fi IP address.'),
+        ),
+      );
+      return;
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: NatColors.surface,
+        title: const Text(
+          'Edit Settings & Control from iPhone',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: SizedBox(
+          width: 440,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: QrImageView(
+                  data: url,
+                  size: 150,
+                  backgroundColor: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 18),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Scan with your iPhone camera (same Wi-Fi):',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      '• Paste Seerr, Sonarr & Radarr URLs and API keys\n• Search movies & shows with your phone keyboard\n• Jump between TV tabs with 1 tap',
+                      style: TextStyle(
+                        color: NatColors.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      url,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.white70,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen(sessionProvider, (_, next) {
+      final updated = next.asData?.value;
+      if (updated != null && mounted) {
+        if (_seerrUrlCtrl.text != updated.seerrUrl) {
+          _seerrUrlCtrl.text = updated.seerrUrl;
+        }
+        if (_seerrApiKeyCtrl.text != updated.seerrApiKey) {
+          _seerrApiKeyCtrl.text = updated.seerrApiKey;
+        }
+        if (_sonarrUrlCtrl.text != updated.sonarrUrl) {
+          _sonarrUrlCtrl.text = updated.sonarrUrl;
+        }
+        if (_sonarrApiKeyCtrl.text != updated.sonarrApiKey) {
+          _sonarrApiKeyCtrl.text = updated.sonarrApiKey;
+        }
+        if (_radarrUrlCtrl.text != updated.radarrUrl) {
+          _radarrUrlCtrl.text = updated.radarrUrl;
+        }
+        if (_radarrApiKeyCtrl.text != updated.radarrApiKey) {
+          _radarrApiKeyCtrl.text = updated.radarrApiKey;
+        }
+      }
+    });
+
     final config = ref.watch(sessionProvider).asData?.value;
     if (config == null) return const SizedBox.shrink();
 
@@ -227,6 +336,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
             ),
           ),
+          if (Platform.isAndroid) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.qr_code_2_rounded,
+                      size: 34,
+                      color: NatColors.netflixRed,
+                    ),
+                    const SizedBox(width: 14),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Edit Settings & Control from Phone (QR)',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          SizedBox(height: 3),
+                          Text(
+                            'Scan with your iPhone to paste Seerr / Sonarr / Radarr URLs & API keys or use your phone keyboard to search.',
+                            style: TextStyle(
+                              color: NatColors.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      onPressed: _openPhoneCompanionQr,
+                      icon: const Icon(Icons.qr_code_rounded, size: 18),
+                      label: const Text('Show QR'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
 
           // Preferred Audio & Subtitle Languages (family-friendly!)
